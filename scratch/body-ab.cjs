@@ -50,6 +50,7 @@ const PAGE = `<!doctype html><meta charset="utf-8"><body style="margin:0;backgro
 import * as THREE from 'three';
 const A = await import('./shaders.before.mjs'), B = await import('../../being/page/shaders.mjs?' + Date.now());
 const { bodyBound } = await import('../../being/page/body-bound.mjs');
+const { advanceSurface } = await import('../../being/page/surface.mjs');
 const { specialise, neededCases } = await import('../../being/page/body-variants.mjs?' + Date.now());
 const EXT = { shader: { decl: '', screen: '', bubbles: '' } }, DIM = { EXT, NOTES: 12, ND: 14, NT: 4, NS: 5, TP: 11 };
 const renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('c') }); renderer.autoClear = true;
@@ -86,6 +87,7 @@ function setState(base, force) {
   for (const k in U) delete U[k];
   for (const [k, x] of Object.entries(base)) U[k] = { value: toVal(k, x) };
   U.uRes.value = new THREE.Vector2(W, H); U.uBound = { value: 1.45 };
+  U.uPressure ??= { value: new THREE.Vector4(0, 0, 0, 0) }; U.uBWave ??= { value: new THREE.Vector4(0, 0, 1, 0) }; U.uExpo ??= { value: 1 };
   for (const [k, v] of Object.entries(force || {})) {
     if (k === 'lobes') for (let i = 0; i < 12; i++) { const a = i * 2.4, r = .33; U.uL.value[i].set(Math.cos(a) * r, Math.sin(i * 1.3) * .25, Math.sin(a) * r * .6, i < 6 ? .07 + .01 * i : 0); }
     else if (k === 'drops') for (let i = 0; i < 14; i++) U.uD.value[i].set(Math.sin(i * 1.7) * .4, .45 - i * .06, Math.cos(i * 1.1) * .2, i < 5 ? .03 : 0);
@@ -97,6 +99,11 @@ function setState(base, force) {
       U.uSerB.value[s].set(0, s * .1, 0, .8); U.uSerA.value[s] = 1; } }
     else if (Array.isArray(v)) { const t = U[k].value; if (t && t.fromArray && !Array.isArray(t)) t.fromArray(v); else if (ArrayBuffer.isView(t)) t.set(v); else U[k].value = v.slice(); }
     else U[k].value = v;
+  }
+  // Pre-phase snapshots and forced fixtures assume a constant speed up to the pinned time.
+  if (!U.uSurfacePhase || force) {
+    U.uSurfacePhase = { value: new THREE.Vector3() };
+    advanceSurface(U.uSurfacePhase.value, U.uTime.value, U.uChaos.value, U.uTurbSpeed.value, U.uAro.value);
   }
 }
 function cmp(a, b) { let mx = 0, se = 0, n1 = 0, n2 = 0, at = 0;

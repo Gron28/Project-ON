@@ -1,7 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { bodyFragment } from '../being/page/shaders.mjs';
-import { propCases, specialise, neededCases } from '../being/page/body-variants.mjs';
+import { compactOnly, propCases, specialise, neededCases } from '../being/page/body-variants.mjs';
+
+test('compact mode is mandatory for synchronous drivers and Arc 140V despite a parallel extension', () => {
+  const arc = 'ANGLE (Intel, Intel(R) Arc(TM) 140V GPU (8GB), OpenGL 4.5.0)';
+  assert.equal(compactOnly(arc, {}, false), true);
+  assert.equal(compactOnly('other', {}, true), true);
+  assert.equal(compactOnly('other', null, false), true);
+  assert.equal(compactOnly('other', {}, false), false);
+});
 
 const SRC = bodyFragment({ EXT: { shader: { decl: '', screen: '', bubbles: '' } }, NOTES: 12, ND: 14, NT: 44, TP: 11, NS: 5 });
 

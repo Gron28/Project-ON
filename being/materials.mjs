@@ -75,7 +75,7 @@ export function affinities(m, ch = {}, x = {}) {
   let pSum = 0; if (P) for (let i = 0; i < 12; i++) pSum += pc(i);
   const pGate = c01(pSum * 0.7);   // how strongly the pitch classes are sounding now
   const base = [
-    0.45 + 0.2 * G,                                                          // 0 liquid metal: home
+    0.36 + 0.15 * G,                                                         // 0 liquid metal: home
     0.45 * calm + 0.3 * pos + 0.3 * tonal,                                   // 1 glass
     0.4 * pos + 0.35 * (1 - bright) + 0.2 * calm,                            // 2 velvet flesh
     0.5 * neg + 0.35 * rough + 0.25 * bass,                                  // 3 obsidian
@@ -114,7 +114,7 @@ export function affinities(m, ch = {}, x = {}) {
     return Math.sqrt(b1 * b2) * (0.45 + 0.55 * pGate);
   };
   const elBal = Math.pow(Math.max(0, base[6] * base[7] * base[8] * base[9]), 0.25);   // the four elements in balance, for the fourfold earth
-  return [
+  const result = [
     ...base,
     syn(0) + 0.32 * chill * tonal + 0.18 * L * bright * (1 - rough),         // 29 diamond: chills, crystalline brilliance
     syn(1) + 0.28 * pGate * bright * harm + 0.18 * Dp * pos,                 // 30 star sapphire: a starry vault, a spark
@@ -127,13 +127,17 @@ export function affinities(m, ch = {}, x = {}) {
     syn(8) + 0.28 * pGate * bass * L + 0.18 * calm * tonal,                  // 37 violet quartz: deep bass, steady
     syn(9) + 0.55 * elBal + 0.22 * pGate * bass * reg * G,                   // 38 fourfold earth: the four elements in balance
   ];
+  // A sustained pitch can bring its sector forward without also raising all
+  // its related gems. Broadband noise has no pitch contrast to reward.
+  for (let i = 0; i < 12; i++) result[SECTOR_ID[i]] += .32 * Math.max(0, pc(i) - pSum / 12);
+  return result;
 }
 
 
 /** a material mix: step it with affinities; read the four shown materials and their weights */
 export function createMaterials(rand = Math.random) {
   const x = new Float32Array(N), h = new Float32Array(N), shown = new Float32Array(N);
-  x[0] = 1; shown[0] = 1;
+  x[0] = .32; shown[0] = 1;
   const slots = [0, -1, -1, -1];
   let fast = 0;   // > 0 for a few seconds after a moment
   const st = {
@@ -143,7 +147,7 @@ export function createMaterials(rand = Math.random) {
     /**
      * @param {number} dt seconds
      * @param {number[]} aff affinities (see affinities()), plus any outside leaning already added
-     * @param {{ force?: number, dna?: number[] }} o force: one material only (lab); dna: the being's own small preferences
+     * @param {{ force?: number, dna?: number[], recalled?: Float32Array, recallMix?: number }} o force: one material only (lab); dna: the being's own small preferences
      */
     step(dt, aff, o = {}) {
       dt = Math.min(0.1, Math.max(0, dt || 0));
@@ -163,10 +167,19 @@ export function createMaterials(rand = Math.random) {
       else {
         let t = 0; for (let r = 0; r < SLOTS; r++) { const i = order[r]; target[i] = Math.pow(Math.max(0, x[i]), 3); t += target[i]; }
         // when nothing is strongly wanted, what is left goes home to liquid metal (weak wants are not spread evenly)
-        const floor = 0.125, d = Math.max(t, floor);
+        // Competition across 39 choices leaves active leaders around .2–.3.
+        // Reserve the chrome fallback for truly weak signals, not full chords.
+        const floor = .22 ** 3, d = Math.max(t, floor);
         for (let i = 0; i < N; i++) target[i] /= d;
         target[0] += Math.max(0, floor - t) / floor;
         for (let i = 0; i < N; i++) if (target[i] < 0.08) target[i] = 0;   // a trace is noise, not a feeling
+        if (o.recalled && o.recallMix > 0) {
+          // Let the existing slots fade in and out; do not rewrite learned affinities.
+          for (let i = 0; i < N; i++) target[i] += (o.recalled[i] - target[i]) * o.recallMix;
+          order.sort((a, b) => target[b] - target[a]);
+          for (let i = SLOTS; i < N; i++) target[order[i]] = 0;
+          fast = Math.max(fast, o.recallMix);
+        }
       }
       // slots: an outsider that wants in replaces a slot whose material has faded; that fading is asked for here
       const inSlot = (i) => slots.includes(i);

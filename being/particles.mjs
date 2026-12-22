@@ -16,7 +16,20 @@
 // the body's camera, added in light.
 export const KINDS = ['ember', 'bubble', 'wind', 'dust', 'stardust', 'petal', 'spark', 'trail', 'orb', 'gather', 'bolt'];   // trail: the light a singing voice traces (trace()); gather: droplets and beads drawn in from outside (gather()), thrown back out by scatter()
 const K = Object.fromEntries(KINDS.map((k, i) => [k, i]));
-const MAXP = 1600, NL = 384, MAX = MAXP + NL;   // particles, then line slots
+// Accent trails have independent storage: even a full gathering and all
+// lightning channels leave room for every head and its tapered wake.
+const TAIL = 9, COMETS = 12, STARS = 10, MOTES = 42;
+const MAXP = 1600, NL = 384, MAX = MAXP + NL + COMETS * TAIL + STARS + MOTES;
+const COMET = 11, STAR = 12, MOTE = 13;
+export function waterPresence(ids, weights) {
+  let water = 0, total = 0;
+  for (let i = 0; i < ids.length; i++) {
+    total += weights[i];
+    if (ids[i] === 7) water += weights[i];
+  }
+  const t = Math.max(0, Math.min(1, (water / Math.max(total, .01) - .28) / .48));
+  return t * t * (3 - 2 * t);
+}
 const LIFE = [[1.2, 2.4], [2.4, 4.5], [1.6, 2.8], [5, 8], [0.6, 1.4], [3, 5], [0.25, 0.5], [1.2, 2.2], [1.5, 3], [6, 9], [1, 1]];
 const SIZE = [[0.005, 0.01], [0.01, 0.075], [0.004, 0.007], [0.004, 0.008], [0.009, 0.02], [0.024, 0.04], [0.004, 0.006], [0.006, 0.013], [0.003, 0.007], [0.004, 0.011], [0, 0]];
 const STREAK = [0.09, 0, 0.14, 0, 0, 0, 0.05, 0.12, 0.025, 0.06, 0];   // seconds of motion each kind smears over
@@ -31,15 +44,15 @@ export function createParticles(THREE, U) {
   geo.setIndex([0, 1, 2, 2, 1, 3]);
   const aA = new THREE.InstancedBufferAttribute(iA, 4).setUsage(THREE.DynamicDrawUsage), aB = new THREE.InstancedBufferAttribute(iB, 4).setUsage(THREE.DynamicDrawUsage), aC = new THREE.InstancedBufferAttribute(iC, 4).setUsage(THREE.DynamicDrawUsage);
   geo.setAttribute('aA', aA); geo.setAttribute('aB', aB); geo.setAttribute('aC', aC);
-  geo.instanceCount = MAX;
+  geo.instanceCount = 0;
   const mat = new THREE.ShaderMaterial({
     uniforms: { uRes: U.uRes, uPxK: U.uPxK || { value: 1 }, uLook: U.uLook, uZoom: U.uZoom, uScale: U.uScale, uShift: U.uShift, uShellR: U.uShellR, uTime: U.uTime, uLight: U.uLight, uAwake: U.uAwake, uGatherC: U.uGatherC || { value: new THREE.Color(1, .92, .8) }, uBoltC: U.uBoltC || { value: new THREE.Color(.45, .52, 1) } },
     transparent: true, depthTest: false, depthWrite: false,
     blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneFactor,
     vertexShader: /* glsl */`
-      uniform vec2 uRes, uLook, uShift; uniform float uZoom, uScale, uShellR, uPxK;
+      uniform vec2 uRes, uLook, uShift; uniform float uZoom, uScale, uShellR, uPxK, uSparks, uMote; uniform vec4 uPressure;
       attribute vec4 aA, aB, aC;   // pos.xyz size | smear.xyz kind | seed fade heat -
-      varying vec2 vQ, vBody; varying float vLen, vKind, vSeed, vFade, vHeat, vGain, vBok;
+      varying vec2 vQ, vBody, vKey; varying float vLen, vKind, vSeed, vFade, vHeat, vGain, vBok;
       mat2 rot( float a ) { float c = cos( a ), s = sin( a ); return mat2( c, - s, s, c ); }
       vec3 proj( vec3 p, vec3 ro, vec3 uu, vec3 vv, vec3 ww ) { vec3 v = p - ro; float z = max( dot( v, ww ), .05 ); return vec3( vec2( dot( v, uu ), dot( v, vv ) ) * 1.6 / z * uScale + uShift, z ); }
       void main() {
@@ -50,13 +63,13 @@ export function createParticles(THREE, U) {
         vec2 asp = vec2( uRes.y / uRes.x, 1. ) * 2.;   // screen units -> clip
         float px = uPxK / uRes.y;   // one window pixel in screen units (the screen is 1 unit tall here, see asp; uPxK: the body drawn above the window's resolution)
         float w = aA.w * 1.6 / a.z * uScale;   // the particle's radius on screen
-        float bolt = step( 9.5, aB.w );
+        float bolt = 1. - step( .5, abs( aB.w - 10. ) );
         float wMin = ( 1.25 + .75 * bolt ) * px; vGain = bolt > .5 ? 1. : w > 0. ? min( 1., ( w * w ) / ( wMin * wMin ) ) : 0.; w = max( w, wMin );   // a lightning channel is never thinner than ~2 px and never dimmed for it
         // depth of field: focused on the body; nearer or farther, the light spreads into a lens disc (energy kept, with a floor)
         float coc = abs( a.z - 4.2 * uZoom ) * .006 * ( 1. - bolt ), w2 = sqrt( w * w + coc * coc );
         vBok = clamp( coc / w2 * 1.2 - .2, 0., 1. ); vGain *= max( .3, ( w * w ) / ( w2 * w2 ) ); w = w2;
         vec2 d = a.xy - b.xy; float L = length( d ); vec2 dir = L > 1e-6 ? d / L : vec2( 1., 0. ), nrm = vec2( - dir.y, dir.x );
-        float halo = 3. + 3. * bolt;   // the quad holds the glow (a lightning channel's is wider)
+        float halo = 3. + 3. * bolt + 2. * ( 1. - step( .5, abs( aB.w - 12. ) ) );
         vec2 c = ( a.xy + b.xy ) * .5 + dir * position.x * ( L * .5 + w * halo ) + nrm * position.y * w * halo;
         gl_Position = vec4( c * asp, 0., 1. );
         vQ = vec2( position.x * ( L * .5 + w * halo ) / w, position.y * halo );   // in particle radii, along and across the streak
@@ -64,13 +77,24 @@ export function createParticles(THREE, U) {
         vec2 tb = proj( vec3( 0. ), ro, uu, vv, ww ).xy - a.xy; vBody = dot( tb, tb ) > 1e-10 ? normalize( vec2( dot( tb, dir ), dot( tb, nrm ) ) ) : vec2( 0. );   // which way the body is, in the sprite's own axes
         vKind = aB.w; vSeed = aC.x; vHeat = aC.z;
         // behind the body and within its outline: mostly hidden
-        float behind = step( 0., dot( aA.xyz, ww ) ) * step( length( aA.xyz - ww * dot( aA.xyz, ww ) ), uShellR * 1.05 );
-        vFade = aC.y * ( 1. - .85 * behind ) * ( bolt > .5 ? 1. : L > 1e-6 ? min( 1., 2.5 / ( 1. + vLen ) ) + .25 : 1. );   // a long streak spreads its light (a channel is lit along its length)
+        vec2 beam = vec2( -.47, .64 );
+        vKey = vec2( dot( beam, dir ), dot( beam, nrm ) );
+        float depth = dot( aA.xyz, ww );
+        float behind = smoothstep( -.55, .12, depth / max( uShellR, .01 ) );
+        vec2 xy = normalize( aA.xyz + 1e-6 ).xy, sq = xy * xy;
+        float wave = dot( xy * vec2( sq.x - 3. * sq.y, 3. * sq.x - sq.y ), uPressure.xy ) + ( sq.x - sq.y ) * uPressure.z;
+        float limb = 1. - smoothstep( .84, 1.28, length( aA.xyz - ww * depth ) / max( uShellR * ( 1. + wave ), .01 ) );
+        vGain *= mix( 1., .57, behind );
+        // Consume the final ornament and whisper values, set after simulation.
+        if ( aB.w > 10.5 ) vGain *= 2. * uSparks;
+        if ( aB.w > 12.5 ) vGain *= smoothstep( 0., .025, uMote ) *
+            ( 1. - smoothstep( .26, .46, aC.x - 1.7 * sqrt( max( uMote, 0. ) ) ) );
+        vFade = aC.y * ( 1. - .98 * behind * limb ) * ( aB.w > 9.5 ? 1. : L > 1e-6 ? min( 1., 2.5 / ( 1. + vLen ) ) + .25 : 1. );
       }`,
     fragmentShader: /* glsl */`
       uniform float uTime, uAwake; uniform vec3 uLight, uGatherC, uBoltC;
-      varying vec2 vQ, vBody; varying float vLen, vKind, vSeed, vFade, vHeat, vGain, vBok;
-      const vec3 KEY = vec3( -.47, .64, .61 );   // the key light, upper left and in front
+      varying vec2 vQ, vBody, vKey; varying float vLen, vKind, vSeed, vFade, vHeat, vGain, vBok;
+      mat2 rot( float a ) { float c = cos( a ), s = sin( a ); return mat2( c, -s, s, c ); }
       vec3 blackbody( float h ) { return vec3( smoothstep( .05, .45, h ) * 1.6, smoothstep( .3, .85, h ) * 1.1, smoothstep( .7, 1.2, h ) * .9 ); }
       vec3 ball( vec2 q ) { return vec3( q, sqrt( max( 0., 1. - dot( q, q ) ) ) ); }   // the normal of a small sphere seen at q (in its radii)
       vec3 sky( vec3 r ) { return mix( vec3( .04, .04, .06 ), vec3( 1. ), smoothstep( -.15, .45, r.y ) ) + vec3( .8 ) * exp( - pow( ( r.y - .05 ) * 9., 2. ) ); }   // a studio sky: dark floor, bright above, a hot horizon
@@ -80,12 +104,32 @@ export function createParticles(THREE, U) {
         if ( d > ( k > 9.5 ? 6. : 3. ) ) discard;
         float along = vLen > .01 ? clamp( vQ.x / vLen * .5 + .5, 0., 1. ) : 1.;   // 0 at a streak's tail, 1 at its head (where it is now)
         vec2 q = vec2( sign( vQ.x ) * x, vQ.y );   // the capsule's own coordinates: a sphere at rest, stretched by its motion
+        vec3 KEY = vec3( vKey, .61 ), lensN = ball( q );
+        float lit = max( 0., dot( lensN, KEY ) );
+        float caustic = pow( max( dot( lensN, normalize( KEY + vec3( 0., 0., 1. ) ) ), 0. ), 24. );
+        float pearlMask = 1. - smoothstep( .72, 1.08, d );
         float edge = smoothstep( 3., 2., d ), core = exp( - d * d * 2.2 ), glow = exp( - d * 1.7 ) * .28 * edge;
         // out of focus: a soft lens disc with a brighter rim
         float disc = smoothstep( 1.05, .85, d ) * ( .55 + .45 * smoothstep( .55, 1., d ) );
         core = mix( core, disc * .8, vBok ); glow *= 1. - .7 * vBok;
         vec3 c = vec3( 0. );
-        if ( k > 9.5 ) {   // lightning: a white-hot thread in a sheath and a wide glow of its colour (uBoltC: the nucleus's light, leaning to the mood), flickering
+        if ( k > 10.5 ) {
+          vec3 tint = mix( uBoltC, uLight, .2 + .68 * vSeed );
+          vec3 pearl = mix( tint, vec3( .84, .96, 1. ), .76 );
+          if ( k > 12.5 ) {
+            c = mix( tint, pearl, vHeat ) * ( core * 1.5 + glow );
+          } else if ( k > 11.5 ) {
+            vec2 ray = abs( rot( vSeed * 1.57 + vHeat * .48 ) * vQ );
+            float crossLight = exp( -12. * min( ray.x, ray.y ) - .56 * d ) * ( 1. - smoothstep( 3., 5., d ) );
+            c = pearl * ( core + 2.2 * crossLight ) + tint * glow * 1.7;
+          } else {
+            // Half-open segments meet without additive beads along the wake.
+            if ( vQ.x < -vLen || ( vQ.x > vLen && vHeat < .999 ) ) discard;
+            float tip = vHeat > .999 ? exp( -1.6 * abs( vQ.x - vLen ) ) : 0.;
+            c = mix( tint, pearl, vHeat * vHeat ) * ( core * ( 1.2 + 2. * tip ) + 1.4 * glow );
+          }
+        }
+        else if ( k > 9.5 ) {   // lightning: a white-hot thread in a sheath and a wide glow of its colour (uBoltC: the nucleus's light, leaning to the mood), flickering
           float ch = exp( - d * d * 5. ), hot = exp( - d * d * 14. ), fl = .8 + .2 * sin( uTime * 120. + vSeed * 50. );   // a thin white-hot thread in an electric violet-blue sheath: blue reads even over the warm metal
           c = ( uBoltC * ch * 3. + vec3( 1. ) * hot * 2.4 + uBoltC * .75 * exp( - d * .9 ) * 1.1 * smoothstep( 6., 4., d ) ) * fl;
         }
@@ -95,27 +139,33 @@ export function createParticles(THREE, U) {
           c = ( sky( r ) * mix( uGatherC, vec3( 1. ), .35 ) * fr * .9 + vec3( 1. ) * hl * 1.4 ) * m + uGatherC * glow * .6
             + mix( uGatherC, vec3( 1. ), .5 ) * vHeat * ( core * 2. + glow * 3. );
         }
-        else if ( k > 7.5 ) c = mix( vec3( 1., .91, .45 ), vec3( 1. ), core * .8 ) * ( core * 1.5 + glow * .9 ) * ( .7 + .3 * sin( uTime * 7. + vSeed * 40. ) );   // orb: a tiny pale-yellow light
-        else if ( k > 6.5 ) c = mix( mix( uLight, vec3( .85, .9, 1. ), .5 ), vec3( 1. ), core * .7 ) * ( core * 1.2 + glow * 1.4 ) * ( .7 + .3 * sin( uTime * 3. + vSeed * 20. ) );   // trail: a soft breathing light
+        else if ( k > 7.5 ) c = mix( vec3( 1., .76, .28 ), vec3( 1. ), caustic ) * ( pearlMask * ( .14 + lit + caustic ) + glow ) * ( .8 + .2 * sin( uTime * 7. + vSeed * 40. ) );
+        else if ( k > 6.5 ) c = mix( uLight, vec3( .65, .85, 1. ), along ) * ( core * ( .32 + along ) + glow * 1.4 + caustic * pearlMask ) * ( .7 + .3 * sin( uTime * 3. + vSeed * 20. ) );
         else if ( k > 5.5 ) c = blackbody( .45 + .8 * along ) * ( exp( - d * d * 4. ) * 2.2 + glow * 1.1 ) * ( .35 + .65 * along );   // spark: a white-hot head, its streak cooling to orange and red
         else if ( k > 4.5 ) {   // petal: an oval, turning, lit from within
           float a = vSeed * 9. + uTime * 1.5; vec2 p = mat2( cos( a ), - sin( a ), sin( a ), cos( a ) ) * vQ;
-          float m = smoothstep( 1.1, .8, length( p * vec2( 1., 2.2 ) ) );
-          c = mix( vec3( .35, .85, .55 ), vec3( 1., .55, .72 ), step( .5, fract( vSeed * 13. ) ) ) * ( m * .75 + glow * .3 );
+          float curl = sin( a * 1.6 );
+          p.y = ( p.y + .25 * curl * p.x * p.x ) / ( .12 + .42 * abs( curl ) );
+          float m = 1. - smoothstep( .8, 1.1, length( p ) );
+          float rib = exp( -abs( p.y ) * 14. );
+          c = mix( vec3( .35, .85, .55 ), vec3( 1., .55, .72 ), step( .5, fract( vSeed * 13. ) ) ) * ( m * ( .3 + .42 * curl * p.y + .6 * rib + .35 * lit ) + glow * .3 );
         }
         else if ( k > 3.5 ) {   // star-dust: a point with four diffraction spikes, turned by its seed, each longer in red than in blue, twinkling
-          float a = vSeed * 6.2832; vec2 p = mat2( cos( a ), - sin( a ), sin( a ), cos( a ) ) * vQ;
+          float a = vSeed * 6.2832 + .45 * uTime; vec2 p = rot( a ) * vQ;
           float tw = .55 + .45 * sin( uTime * 9. + vSeed * 70. ), ax = abs( p.x ), ay = abs( p.y );
           vec3 L = vec3( .8, .95, 1.12 );   // falloff along the spike: red reaches furthest
           vec3 sp = exp( - ax * 9. ) * exp( - ay * L ) + exp( - ay * 9. ) * exp( - ax * L );
-          c = ( mix( vec3( 1., .96, .86 ), uLight, .25 ) * ( core * 1.6 + glow ) + sp * edge * .95 ) * tw;
+          c = ( mix( vec3( 1., .96, .86 ), uLight, .25 ) * ( pearlMask * ( .15 + lit + caustic ) + glow ) + sp * edge * tw ) * tw;
         }
         else if ( k > 2.5 ) {   // dust: tiny grains with a lit face and a dark one; the seed-gold ones glint now and then
           float m = smoothstep( 1., .8, d ), lam = max( dot( ball( q ), KEY ), 0. ), gold = step( .7, vSeed );
           float gl = gold * pow( max( 0., sin( uTime * 2.3 + vSeed * 90. ) ), 30. );
           c = mix( vec3( .55, .42, .24 ), vec3( 1., .86, .2 ), gold ) * ( m * ( .25 + .95 * lam ) + glow * .3 ) + vec3( 1., .9, .6 ) * gl * ( core * 2. + glow * 2. );
         }
-        else if ( k > 1.5 ) c = vec3( .9, .95, 1. ) * ( core * .7 + glow * .6 ) * ( .25 + .75 * along );   // wind: a pale streak, thinning to nothing at its tail
+        else if ( k > 1.5 ) {
+          float fold = vQ.y + .66 * sin( 3.14 * along ) * sin( uTime * 3. + vSeed * 16. );
+          c = mix( uBoltC, vec3( .9, .95, 1. ), along ) * ( exp( -fold * fold * 3. - x * x ) + glow ) * along;
+        }
         else if ( k > .5 ) {   // bubble: a soap film, clear inside. Each its own: its outline wobbles, its film drains (thin, then black,
           // at the top) in swirling bands that drift, the interference colour set by the film's thickness and the angle it is seen at,
           // a window reflected upper left, and the side facing the body lit by the body's own light
@@ -132,6 +182,9 @@ export function createParticles(THREE, U) {
           float win2 = .35 * smoothstep( .1, 0., length( r.xy - vec2( .4, -.48 ) ) - .05 );
           float glowSide = pow( max( dot( normalize( vec3( vBody, .35 ) ), n ), 0. ), 2. );
           c = ( film * fres * 1.5 + vec3( 1. ) * ( win * 1.5 + win2 ) + uLight * glowSide * fres * 1.4 ) * inside;
+          vec3 refr = refract( vec3( 0., 0., -1. ), n, .75 );
+          float focus = pow( max( dot( refr, normalize( vec3( vBody * .42, -1. ) ) ), 0. ), 38. );
+          c += ( uLight * focus * .55 + sky( r ) * fres * .35 ) * inside;
           c += film * smoothstep( .9, .995, rb ) * smoothstep( 1.03, .995, rb ) * .45 * ( 1. - pop );   // the rim, where the film is seen edge on
           // the pop: the film snaps back into a ring of flying droplets
           float ring = exp( - pow( ( rb - ( 1. + 1.3 * pop ) ) * 7., 2. ) ) * step( .5, fract( ang * 1.114 + vSeed * 3. ) );
@@ -139,15 +192,86 @@ export function createParticles(THREE, U) {
         }
         else {   // ember: hot at its head, cooling along its tail, flickering
           float fl = .75 + .25 * sin( uTime * 23. + vSeed * 91. );
-          c = blackbody( vHeat * mix( .6, 1.08, along ) ) * ( core * 1.5 + glow ) * fl;
+          c = blackbody( vHeat * mix( .6, 1.08, along ) ) * ( core * ( .45 + lit ) + glow + pearlMask * caustic * along ) * fl;
         }
         float f = vFade * vGain * ( .3 + .7 * uAwake );
         gl_FragColor = vec4( c * f, clamp( max( c.r, max( c.g, c.b ) ) * f, 0., 1. ) );
       }`,
   });
   const points = new THREE.Mesh(geo, mat);   // (named points for the page: it is one instanced draw of streaked sprites)
+  mat.uniforms.uPressure = U.uPressure || { value: new THREE.Vector4(0, 0, 0, 0) };
+  mat.uniforms.uSparks = U.uSparks || { value: .5 };
+  mat.uniforms.uMote = U.uMote || { value: .04 };
+  const uploads = [aA, aB, aC];
+  const pool = Array.from({ length: COMETS + STARS }, () => ({ age: 2, angle: 0, depth: 0, radius: 0, spin: 0, strength: 0 }));
+  let spinTime = 0, nextBass = 0, nextHat = 0, bassIndex = 0, hatIndex = 0, bassLatch = false, hatLatch = false;
+  function write(j, type, x, y, z, dx, dy, dz, width, color, alpha, head) {
+    const a = j * 4;
+    iA[a] = x; iA[a+1] = y; iA[a+2] = z; iA[a+3] = width;
+    iB[a] = dx; iB[a+1] = dy; iB[a+2] = dz; iB[a+3] = type;
+    iC[a] = color; iC[a+1] = alpha; iC[a+2] = head;
+  }
+  // Analytic arcs: sample the same trajectory back in time, rather than
+  // retaining a frame-rate-dependent list of previous head positions.
+  function accents(j, dt, R, o) {
+    const gain = o.accents || 0;
+    if (gain <= .025) {
+      for (const p of pool) p.age = 2;
+      bassLatch = hatLatch = false;
+      return j;
+    }
+    spinTime += dt;
+    const bass = Math.max(o.kick || 0, (o.pressure?.z || 0) * 3.7), high = o.hat || 0;
+    if (bass < .24) bassLatch = false;
+    if (high < .16) hatLatch = false;
+    const launch = !bassLatch && bass > .42 && spinTime >= nextBass;
+    const shine = !hatLatch && high > .25 && spinTime >= nextHat;
+    if (launch) { nextBass = spinTime + .29; bassLatch = true; }
+    if (shine) { nextHat = spinTime + .15; hatLatch = true; }
+    for (let k = 0; k < (launch ? 3 : 0) + (shine ? 2 : 0); k++) {
+      const star = !launch || k >= 3;
+      const p = pool[star ? COMETS + hatIndex++ % STARS : bassIndex++ % COMETS];
+      p.age = 0;
+      p.angle = (star ? hatIndex * 2.4 : k * 2.094 + spinTime * 1.7);
+      p.depth = .38 * Math.sin(p.angle * 4.7);
+      p.spin = Math.sin(p.angle * 2) > 0 ? 1 : -1;
+      p.strength = Math.min(1, star ? high : bass);
+      const x = Math.cos(p.angle), y = Math.sin(p.angle);
+      const s = F?.surface(x, y, 0, R * 1.8);
+      p.radius = Math.max(R * 1.12, s ? Math.hypot(s[0], s[1]) : 0) + R * (star ? .45 : 0);
+    }
+    for (let i = 0; i < pool.length; i++) {
+      const p = pool[i], star = i >= COMETS;
+      p.age += dt;
+      const u = p.age / (star ? .43 : .91);
+      if (u >= 1) continue;
+      const alpha = gain * (.55 + .65 * p.strength) * Math.min(1, u * 12) * (1 - u * u);
+      if (star) {
+        const a = p.angle + u * .17 * p.spin;
+        write(j++, STAR, p.radius * Math.cos(a), p.radius * Math.sin(a), R * p.depth, 0, 0, 0, R * .045, (i * .618) % 1, alpha * (1 - u), u);
+        continue;
+      }
+      let xx, yy, zz;
+      for (let n = 0; n <= TAIL; n++) {
+        const h = n / TAIL, v = Math.max(0, u - .34 * (1 - h));
+        const a = p.angle + p.spin * v * (2.2 - .55 * v);
+        const r = p.radius + R * (1.1 + p.strength) * v * (1 - .42 * v);
+        const x = Math.cos(a) * r, y = Math.sin(a) * r, z = R * (p.depth + .58 * v * p.spin);
+        if (n && v > 0) write(j++, COMET, x, y, z, x - xx, y - yy, z - zz, R * (.011 + .022 * h), (i * .618) % 1, alpha * h, h);
+        xx = x; yy = y; zz = z;
+      }
+    }
+    for (let i = 0; i < MOTES; i++) {
+      const f = (i * .618) % 1, a = i * 2.4 + spinTime * (.16 + .2 * f);
+      const r = .54 + .32 * f + .045 * Math.sin(a * 2);
+      const z = .38 * Math.sin(i + spinTime * .65);
+      const light = .46 + .32 * Math.sin(spinTime * 2 + i * 13);
+      write(j++, MOTE, r * Math.cos(a), r * Math.sin(a), z, 0, 0, 0, .006 + .005 * f, f, gain * light, light);
+    }
+    return j;
+  }
   points.frustumCulled = false; points.renderOrder = 10;
-  let cursor = 0, strike = [0, 0, 1], F = null, frame = 0, lineBuf = null, lineN = 0;
+  let cursor = 0, strike = [0, 0, 1], F = null, frame = 0, lineBuf = null, lineN = 0, bubbles = 0;
   const settled = new Uint8Array(MAX), out = new Uint8Array(MAX);   // out: a gathered drop thrown back out when it lets go
   let G = 0;   // how far the gathering has come (0..1): the pull grows with it   // dust resting on the skin: its direction is kept in vel, it is re-placed as the shape changes
   // three hot spots that wander slowly round the body: shedding comes in places, not evenly from everywhere
@@ -228,12 +352,15 @@ export function createParticles(THREE, U) {
       const beat = o.beat || 0, kick = o.kick || 0, aro = o.arousal ?? .4;
       for (const h of hot) { h.d = norm3([h.d[0] + h.w[0] * dt * .35, h.d[1] + h.w[1] * dt * .35, h.d[2] + h.w[2] * dt * .35]); if (Math.random() < dt * .2) h.w = [(Math.random() - .5), (Math.random() - .5), (Math.random() - .5)]; }
       // the music sets how much it sheds, moment to moment: embers surge on the beat and kick, glimmers on the beat, wind with arousal
-      const mod = [.35 + 1.4 * beat + .8 * kick, .6 + .8 * beat, .5 + .9 * aro, .7 + .5 * aro, .45 + 1.3 * beat, 1, 1, 1, .6 + .8 * aro, 1, 0];
+      const water = o.water ?? 1;
+      const mod = [.35 + 1.4 * beat + .8 * kick, (.6 + .8 * beat) * water, .5 + .9 * aro, .7 + .5 * aro, .45 + 1.3 * beat, 1, 1, 1, .6 + .8 * aro, 1, 0];
       for (let k = 0; k < KINDS.length; k++) { acc[k] += (rates[k] || 0) * mod[k] * dt; const n = Math.floor(acc[k]); if (n > 0) { acc[k] -= n; emit(k, Math.min(n, 40), shellR); } }
       let live = 0;
+      bubbles = 0;
       for (let i = 0; i < MAXP; i++) {
-        const J = i * 3, A = i * 4;
-        if (age[i] >= life[i]) { iC[A + 1] = 0; iA[A + 3] = 0; continue; }
+        if (age[i] >= life[i]) continue;
+        if (kind[i] === K.bubble && (!water || ++bubbles > 5)) { age[i] = life[i]; continue; }
+        const J = i * 3, A = live * 4;
         live++;
         age[i] += dt; const u = Math.min(1, age[i] / life[i]), k = kind[i];
         const px = pos[J], py = pos[J + 1], pz = pos[J + 2], r = Math.hypot(px, py, pz) || 1e-6, nx = px / r, ny = py / r, nz = pz / r;
@@ -270,18 +397,23 @@ export function createParticles(THREE, U) {
         const st = STREAK[k];
         iA[A] = pos[J]; iA[A + 1] = pos[J + 1]; iA[A + 2] = pos[J + 2]; iA[A + 3] = size[i];
         iB[A] = settled[i] ? 0 : vel[J] * st; iB[A + 1] = settled[i] ? 0 : vel[J + 1] * st; iB[A + 2] = settled[i] ? 0 : vel[J + 2] * st; iB[A + 3] = k;
-        iC[A] = seed[i]; iC[A + 1] = fade[i]; iC[A + 2] = heat[i];
+        iC[A] = seed[i]; iC[A + 1] = fade[i] * (k === K.bubble ? water : 1); iC[A + 2] = heat[i];
       }
-      for (let j = 0; j < NL; j++) {   // the lightning's channels: each a streak from its start (b) to its end (a), not moving
-        const A = (MAXP + j) * 4;
-        if (j >= lineN) { if (iA[A + 3] === 0) break; iA[A + 3] = 0; iC[A + 1] = 0; continue; }   // filled in order, so the rest are already empty
+      live = accents(live, dt, shellR, o);
+      for (let j = 0; j < lineN; j++) {   // lightning still has all NL slots reserved
+        const A = live * 4;
         const o = j * 9, L = lineBuf;
         iA[A] = L[o + 3]; iA[A + 1] = L[o + 4]; iA[A + 2] = L[o + 5]; iA[A + 3] = L[o + 6];
         iB[A] = L[o + 3] - L[o]; iB[A + 1] = L[o + 4] - L[o + 1]; iB[A + 2] = L[o + 5] - L[o + 2]; iB[A + 3] = K.bolt;
         iC[A] = (j * .618) % 1; iC[A + 1] = L[o + 7]; iC[A + 2] = L[o + 8]; live++;
       }
-      points.visible = live > 0;   // nothing alive: no draw (it would add nothing)
-      if (live > 0) aA.needsUpdate = aB.needsUpdate = aC.needsUpdate = true;   // nothing to upload while it is not drawn
+      geo.instanceCount = live;
+      points.visible = live > 0;
+      if (live > 0) for (const attr of uploads) {
+        attr.clearUpdateRanges();
+        attr.addUpdateRange(0, live * 4);
+        attr.needsUpdate = true;
+      }
       return live;
     },
   };

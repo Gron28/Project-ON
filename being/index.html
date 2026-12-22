@@ -138,14 +138,21 @@ import { createBeads } from './beads.mjs';
 import { alignTargets, alignEvents } from './cosmos/align.mjs';
 import { createMaterials, affinities, materialLight, lightCast, MATERIALS, MATERIAL_LIGHT, N as N_MAT } from './materials.mjs';
 import { createGlints, ringGeometry, createSerpents } from './flourish.mjs';
-import { createParticles } from './particles.mjs';
+import { createParticles, waterPresence } from './particles.mjs';
 import { createLightning } from './lightning.mjs';
 import { lexicon } from './lexicon.mjs';
 import { createInputGain } from './input-gain.mjs';
 import { createPhysics } from './physics.mjs';
 import { bodyFragment, AURA_FRAG, COMPOSITE_FRAG, UNWRAP_FRAG } from './page/shaders.mjs';
-import { specialise, neededCases } from './page/body-variants.mjs';
+import { specialise, neededCases, compactOnly } from './page/body-variants.mjs';
 import { bodyBound } from './page/body-bound.mjs';
+import { createSeek } from './page/body-seek.mjs';
+import { createExposure } from './page/exposure.mjs';
+import { advanceSurface, createPressure as createShellPressure } from './page/surface.mjs';
+import { createReprise } from './page/reprise.mjs';
+const reprise = createReprise();
+window.__reprise = reprise.status;
+const stepPressure = createShellPressure();
 import { createGpuTiming, createFrameTimer } from './page/gpu-timing.mjs';
 import { createInput, WORKLET } from './page/input.mjs';
 import { createHud } from './page/hud.mjs';
@@ -193,6 +200,8 @@ const U = {
   uNoteC: { value: Array.from({ length: NOTES }, (_, i) => new THREE.Color().setHSL(i / NOTES, .85, .55)) },
   uNoteTint: { value: .6 }, uLight: { value: new THREE.Color(1, .92, .8) }, uBoltC: { value: new THREE.Color(.45, .52, 1) }, uCoreR: { value: .2 }, uCoreI: { value: .6 }, uGlow: { value: .5 }, uK: { value: .2 },
   uChaos: { value: 0 }, uVar: { value: .05 }, uSkin: { value: null }, uSkinA: { value: 0 }, uZoom: { value: 1 }, uEnv: { value: 1 }, uTurbSpeed: { value: 1 }, uTurbDetail: { value: 1 }, uWob: { value: 1 }, uShellR: { value: .36 }, uRise: { value: 0 }, uGeo: { value: new THREE.Vector4(1, 0, 0, 2) }, uRiseLive: { value: new THREE.Vector4() }, uMaskR: { value: .5 }, uImm: { value: 0 }, uRiseSeed: { value: new THREE.Vector4(.5, .5, .5, .5) }, uRW: { value: new Float32Array(8) }, uEther: { value: 0 }, uJour: { value: 0 }, uPeak: { value: 0 }, uPhen: { value: new Float32Array(8) }, uCyA: { value: 0 }, uCyN: { value: 6 }, uCyPh: { value: 0 }, uCyAx: { value: new THREE.Vector3(0, 1, 0) }, uPhenT: { value: 0 }, uPhenK: { value: 0 }, uPhenS: { value: 0 }, uMarb: { value: 0 }, uIllum: { value: 0 }, uAbsorption: { value: 0 }, uJFlow: { value: 0 }, uJBars: { value: 0 }, uJPal: { value: 0 }, uThick: { value: .085 }, uOpen: { value: 0 }, uHalo: { value: 0 },
+  uSurfacePhase: { value: new THREE.Vector3() },
+  uPressure: { value: new THREE.Vector4(0, 0, 0, 0) },
   uSpikes: { value: 0 }, uSpikeF: { value: 14 }, uFilm: { value: 0 }, uMetal: { value: new THREE.Color(.95, .95, .97) },
   uRing: { value: 9 }, uRingA: { value: 0 }, uRing2: { value: 9 }, uRing2A: { value: 0 },
   uSparks: { value: 0 }, uMote: { value: .04 }, uAwake: { value: 0 }, uHat: { value: 0 }, uKick: { value: 0 },
@@ -202,7 +211,7 @@ const U = {
   // its memory of the song: colour + height (RGBA) and recognition glow (R) of the self-organizing map on its skin
   uSongTex: { value: null }, uSongGlow: { value: null }, uSongAmt: { value: 0 }, uSongRot: { value: 0 },
   // procedural genes of the remembered skin, the being's offset in pattern space, its materials (weights), its felt beat
-  uSongGene: { value: null }, uDnaOff: { value: new THREE.Vector3() }, uTissue: { value: null }, uTissueA: { value: .5 }, uMorph: { value: null }, uMorphA: { value: 0 }, uMorphD: { value: .03 }, uHide: { value: 0 }, uStainM: { value: new THREE.Vector3(.15, .88, 1) }, uStainN: { value: new THREE.Vector3(.85, .3, 1) }, uStainC: { value: new THREE.Vector3(.09, .15, .2) }, uStainO: { value: new THREE.Vector3(1, .92, .25) }, uStainA: { value: .6 },
+  uSongGene: { value: null }, uDnaOff: { value: new THREE.Vector3() }, uTissue: { value: null }, uTissueA: { value: .5 }, uMorph: { value: null }, uMorphA: { value: 0 }, uMorphD: { value: .03 }, uHide: { value: 0 }, uBWave: { value: new THREE.Vector4(0, 0, 1, 0) }, uStainM: { value: new THREE.Vector3(.15, .88, 1) }, uStainN: { value: new THREE.Vector3(.85, .3, 1) }, uStainC: { value: new THREE.Vector3(.09, .15, .2) }, uStainO: { value: new THREE.Vector3(1, .92, .25) }, uStainA: { value: .6 },
   uProp: { value: 0 }, uAro: { value: .3 }, uEcho: { value: 0 }, uPWa: { value: new THREE.Vector4() }, uPWb: { value: new THREE.Vector4() }, uPWc: { value: new THREE.Vector4() }, uCast: { value: new THREE.Vector4(.25, .25, .25, .25) },   // lab: the proposed materials (PROP) and the 4 worlds
   ...EXT.uniforms,   // the local folder's own (EXT)
   uMid: { value: [0, 0, 0, 0] }, uMw: { value: [1, 0, 0, 0] }, uMatMix: { value: 0 }, uMatScale: { value: 2.2 },
@@ -219,77 +228,62 @@ const scene = new THREE.Scene(), camera = new THREE.OrthographicCamera(-1, 1, 1,
 // transparent anyway, and the body's march is the page's costliest work (uDisc 0, lab: the whole window as before)
 U.uDisc = { value: 1 };
 const BODY_SRC = bodyFragment({ EXT, NOTES, ND, NT, TP, NS });
-const bodyMat = (src, defines) => new THREE.ShaderMaterial({ uniforms: U, defines, depthTest: false, depthWrite: false,   // U itself, never a copy: clone() would copy it
+const bodyMat = (src, defines) => new THREE.ShaderMaterial({ uniforms: U, defines: { ...defines, DIR_CUBE: '' }, depthTest: false, depthWrite: false,   // U itself, never a copy: clone() would copy it
   vertexShader: 'uniform vec2 uRes; uniform float uMaskR, uDisc; void main() { gl_Position = vec4( position.xy * ( uDisc > .5 ? 2. * uMaskR * vec2( uRes.y / uRes.x, 1. ) : vec2( 2. ) ), 0., 1. ); }',
   fragmentShader: src });
-// the stones', gems' and proposed materials' shading (propShade) is so large that merely having all of it in the program makes
-// every pixel several times slower, taken or not. So the body is drawn by the lite program (BODY_LITE, no propShade) when no
-// shown material needs it, and otherwise by one carrying only the shown materials' cases (being/page/body-variants.mjs),
-// compiled in the background on first need (the full program draws until it is ready) and kept for the next time (at most 12);
-// a ready one that carries every needed case is used rather than compiling another (extra cases change nothing drawn).
-// Both follow matShade's own test over the slots it can pick, so the picture is the same (lab: __bodyFull, __bodyInfo())
-// Some drivers link on the GPU process's own thread, and every ON window freezes meanwhile: Mesa radeonsi under ANGLE's GL
-// backend ~3 s per variant, Intel Arc under ANGLE's GL backend on Windows ~7-9 s, and there the full program costs ~40 ms a
-// frame. Such a GPU is marked (BODY.stall): one without KHR_parallel_shader_compile from the start, any other once a compile has
-// held the frames for over a second (localStorage on-body-stall, by renderer). Chromium keeps linked programs on disk, so a
-// variant this GPU has linked before links again at once: those (localStorage on-body-warm) are still compiled on need; a new
-// one only while the being is fully asleep, where a held frame does not show, and until then the lite program draws (stones and
-// gems as silver, proposed elements in their first shading and shape) (lab: window.__bodyStall(false) forgets the mark)
-// There each set of shown elements would be a compile of its own, rarely ready, so the elements and planets (6..16) share one
-// variant, compiled the first time the being sleeps: from then on any mix of them draws in its proposed shading
-const BODY = { full: bodyMat(BODY_SRC, {}), lite: bodyMat(BODY_SRC, { BODY_LITE: '' }), v: new Map(), stall: false, fall: false, at: 0, compiling: 0, warm: new Set(), comp: new Set() };
+// A single compact program carries every material on drivers that link
+// synchronously. Never assume a historical cache hit means the new source
+// is compiled. Other GPUs upgrade to specialised shading in the background.
+const BODY = { full: bodyMat(BODY_SRC, {}), lite: bodyMat(specialise(BODY_SRC, []), { BODY_LITE: '' }), v: new Map(), stall: false, at: 0, compiling: 0 };
 const GPU_NAME = (() => { try { const g = renderer.getContext(), d = g.getExtension('WEBGL_debug_renderer_info'); return d ? String(g.getParameter(d.UNMASKED_RENDERER_WEBGL)) : '?'; } catch { return '?'; } })();
-try { BODY.stall = localStorage.getItem('on-body-stall') === GPU_NAME; const w = JSON.parse(localStorage.getItem('on-body-warm') || 'null'); if (w?.gpu === GPU_NAME) BODY.warm = new Set(w.keys); } catch {}
-if (!renderer.getContext().getExtension('KHR_parallel_shader_compile')) BODY.stall = true;
-const ELEMENTS = [6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16], ELEMENTS_KEY = ELEMENTS.join(',');
-const bodyWarm = (key, on) => { BODY.warm.delete(key); if (on) BODY.warm.add(key); try { localStorage.setItem('on-body-warm', JSON.stringify({ gpu: GPU_NAME, keys: [...BODY.warm].slice(-64) })); } catch {} };
-window.__bodyStall = (on) => { if (on !== undefined) { BODY.stall = !!on; try { on ? localStorage.setItem('on-body-stall', GPU_NAME) : localStorage.removeItem('on-body-stall'); } catch {} } return { stall: BODY.stall, gpu: GPU_NAME }; };
-const bodyMesh = new THREE.Mesh(new THREE.CircleGeometry(1.01 / Math.cos(Math.PI / 48), 48), BODY.full);
+try { BODY.stall = localStorage.getItem('on-body-stall') === GPU_NAME; } catch {}
+const mustUseCompact = compactOnly(GPU_NAME, renderer.getContext().getExtension('KHR_parallel_shader_compile'), false);
+BODY.stall ||= mustUseCompact;
+window.__bodyStall = (on) => { if (on !== undefined) { BODY.stall = mustUseCompact || !!on; try { on ? localStorage.setItem('on-body-stall', GPU_NAME) : localStorage.removeItem('on-body-stall'); } catch {} } return { stall: BODY.stall, gpu: GPU_NAME }; };
+const bodyMesh = new THREE.Mesh(new THREE.CircleGeometry(1.01 / Math.cos(Math.PI / 48), 48), BODY.lite);
 scene.add(bodyMesh);
+U.uExpo = { value: 1 }; U.uSmooth = { value: 0 }; U.uStudio = { value: 0 }; U.uBeamD = { value: [new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 0, 1)] }; U.uBeamC = { value: [new THREE.Vector3(), new THREE.Vector3()] }; U.uGrade = { value: new THREE.Vector4(1, 1, 1, 0) }; const EXPO = createExposure(THREE, renderer, U); window.__expo = (on) => { if (on !== undefined) EXPO.on = !!on; return { on: EXPO.on, mean: +EXPO.mean.toFixed(3), want: +EXPO.want.toFixed(3), now: +U.uExpo.value.toFixed(3) }; };   // the eye adapting to a bright body (being/page/exposure.mjs; lab: false leaves it at 1)
+const SEEK = createSeek(THREE, U, BODY_SRC); window.__seek = (on, near) => { if (on !== undefined) SEEK.on = !!on; if (near !== undefined) SEEK.near = !!near; return { on: SEEK.on, near: SEEK.near, tile: U.uPreOn.value }; };   // where the body can be, found at 1/8 of its picture, then walked up to at 1/4 (lab: false draws it as before)
 const sceneRT = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: true });   // the body's own picture (the aura and composite read it)
 // three makes a program for the target it draws to (the screen's colour space and tone mapping differ from a render target's), so
 // every body program is compiled against sceneRT, where it is drawn: compiled against the screen, the program first drawn was
 // another one, linked on the spot (~4 s frozen on Mesa)
 const toScene = (fn) => { const prev = renderer.getRenderTarget(); renderer.setRenderTarget(sceneRT); try { return fn(); } finally { renderer.setRenderTarget(prev); } };
-toScene(() => { for (const m of [BODY.lite, BODY.full]) { bodyMesh.material = m; renderer.compile(scene, camera); } });   // both programs linked at start, so switching never stalls a frame
+toScene(() => { renderer.compile(scene, camera); renderer.setRenderTarget(SEEK.rt); renderer.compile(SEEK.scene, camera); renderer.setRenderTarget(SEEK.rt2); renderer.compile(SEEK.scene2, camera); renderer.compile(SEEK.scene3, camera); });
 function bodyStallCheck(now) {   // frames held over a second while a variant compiles: this GPU links on its own thread
   const gap = now - BODY.at;
   if (gap < 1000 || !BODY.at || document.visibilityState !== 'visible') return;
-  for (const k of BODY.comp) if (BODY.warm.has(k)) bodyWarm(k, false);   // not linked from the disk after all
   if (BODY.stall) return;
   BODY.stall = true; try { localStorage.setItem('on-body-stall', GPU_NAME); } catch {}
-  console.warn(`being: a body variant's compile held the frames ${gap.toFixed(0)} ms on ${GPU_NAME}; new variants only while asleep on this GPU`);
+  console.warn(`being: a body variant's compile held the frames ${gap.toFixed(0)} ms on ${GPU_NAME}; using compact materials on this GPU`);
 }
 function bodyVariant(ids, key, now) {   // a variant with only these cases, compiled in the background
   const v = { m: bodyMat(specialise(BODY_SRC, ids), {}), ids, ready: false, used: now }; BODY.v.set(key, v);
   const sc = new THREE.Scene(); sc.add(new THREE.Mesh(bodyMesh.geometry, v.m));
-  BODY.compiling++; BODY.comp.add(key); const done = () => { bodyStallCheck(performance.now()); BODY.compiling--; BODY.comp.delete(key); };   // the freeze may end before the next frame
-  toScene(() => renderer.compileAsync(sc, camera)).then(() => { v.ready = true; done(); if (BODY.stall || BODY.warm.has(key)) bodyWarm(key, true); }, done);
+  BODY.compiling++;
+  const done = () => { bodyStallCheck(performance.now()); BODY.compiling--; };
+  toScene(() => renderer.compileAsync(sc, camera)).then(() => { v.ready = true; done(); }, done);
   if (BODY.v.size > 12) { let old = null; for (const [k, x] of BODY.v) if (x !== v && (!old || x.used < old[1].used)) old = [k, x]; old[1].m.dispose(); BODY.v.delete(old[0]); }
   return v;
 }
 function bodyPick() {
   const now = performance.now();
-  if (BODY.compiling) bodyStallCheck(now); BODY.at = now; BODY.fall = false;
+  if (BODY.compiling) bodyStallCheck(now); BODY.at = now;
+  if (BODY.stall) return BODY.lite;
   if (window.__bodyFull) return BODY.full;
-  if (BODY.stall && SLEEP.z >= .98 && U.uProp.value > .5 && !BODY.v.has(ELEMENTS_KEY) && !BODY.compiling) bodyVariant(ELEMENTS, ELEMENTS_KEY, now);   // asleep: ready the elements' variant
-  let ids = neededCases(U.uMid.value, U.uMw.value, U.uProp.value > .5);
+  const ids = neededCases(U.uMid.value, U.uMw.value, U.uProp.value > .5);
   if (!ids.length) return BODY.lite;
-  if (BODY.stall && ids.every((id) => id <= 16)) ids = ELEMENTS;
   const key = ids.join(','); let v = BODY.v.get(key);
   if (!v || !v.ready) {   // a ready variant that carries every needed case draws the same picture
     let best = null;
     for (const x of BODY.v.values()) if (x.ready && ids.every((id) => x.ids.includes(id)) && (!best || x.ids.length < best.ids.length)) best = x;
     if (best) { best.used = now; return best.m; }
   }
-  if (!v && BODY.stall && !BODY.warm.has(key) && SLEEP.z < .98) { BODY.fall = true; return BODY.lite; }
-  if (!v) v = bodyVariant(ids, key, now);
-  v.used = now;
-  if (v.ready) return v.m;
-  if (BODY.stall) { BODY.fall = true; return BODY.lite; }
-  return BODY.full;
+  if (!v && !BODY.compiling) v = bodyVariant(ids, key, now);
+  if (v) v.used = now;
+  return v?.ready ? v.m : BODY.lite;
 }
-window.__bodyInfo = () => ({ stall: BODY.stall, fallback: BODY.fall, variants: [...BODY.v].map(([k, v]) => k + (v.ready ? '' : ' (compiling)')), drawn: bodyMesh.material === BODY.full ? 'full' : bodyMesh.material === BODY.lite ? 'lite' : 'cases' });
+window.__bodyInfo = () => ({ stall: BODY.stall, compact: bodyMesh.material === BODY.lite, variants: [...BODY.v].map(([k, v]) => k + (v.ready ? '' : ' (compiling)')), drawn: bodyMesh.material === BODY.full ? 'full' : bodyMesh.material === BODY.lite ? 'lite' : 'cases' });
 /* ---------- feedback aura: an iterated image map around the creature (decay x warp of the previous frame + its glow) ---------- */
 let fbA = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false }), fbB = fbA.clone();
 const FB = { uPrev: { value: null }, uScene: { value: null }, uZoom: { value: 1.006 }, uRot: { value: 0 }, uDecay: { value: .94 }, uGain: { value: .2 }, uTint: { value: new THREE.Color(1, 1, 1) }, uTime: { value: 0 }, uAspect: { value: 1 }, uWarp: { value: .002 },
@@ -297,7 +291,7 @@ const FB = { uPrev: { value: null }, uScene: { value: null }, uZoom: { value: 1.
 const fbScene = new THREE.Scene(); fbScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({ uniforms: FB, depthTest: false, depthWrite: false,
   vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }',
   fragmentShader: AURA_FRAG })));
-const CO = { uMaskR: { value: .5 }, uImm: { value: 0 }, uRayA: { value: 0 }, uRayC: { value: new THREE.Vector2(.5, .5) }, uRayT: { value: new THREE.Color(1, .8, .45) }, uFb: { value: null }, uScene: { value: null }, uFbAmt: { value: 1 }, uRes: { value: new THREE.Vector2(1, 1) }, uPix: { value: 1 }, uLev: { value: 0 }, uDith: { value: 0 },
+const CO = { uMaskR: { value: .5 }, uImm: { value: 0 }, uBack: { value: 1 }, uRayA: { value: 0 }, uRayC: { value: new THREE.Vector2(.5, .5) }, uRayT: { value: new THREE.Color(1, .8, .45) }, uFb: { value: null }, uScene: { value: null }, uFbAmt: { value: 1 }, uRes: { value: new THREE.Vector2(1, 1) }, uPix: { value: 1 }, uLev: { value: 0 }, uDith: { value: 0 },
   uGS: { value: 0 }, uGA: { value: 0 }, uGT: { value: 0 }, uGTm: { value: 0 } };   // glitch (GLX): style, amount, seed held for a glitch frame, time
 const coScene = new THREE.Scene(); coScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({ uniforms: CO, depthTest: false, depthWrite: false, transparent: true,
   vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }',
@@ -320,17 +314,19 @@ function renderBeing() {
     if (LAY.n++ % (L.every || 1) === 0) {
       const r0 = U.uRes.value.clone(), w = Math.max(2, Math.round(r0.x * (L.res || .5))), h = Math.max(2, Math.round(r0.y * (L.res || .5)));
       if (LAY.rt.width !== w || LAY.rt.height !== h) LAY.rt.setSize(w, h);
-      U.uRes.value.set(w, h); U.uBound.value = bodyBound(U);
+      U.uRes.value.set(w, h); U.uBound.value = bodyBound(U); U.uPreOn.value = 0;
       renderer.setRenderTarget(LAY.rt); renderer.render(LAY.scene, camera);   // (inside the 'body' timer: timer queries cannot nest)
       U.uRes.value.copy(r0);
     }
     U.uScale.value = s0 * (L.core || .62); LAY.uu.uK.value = L.k ?? .6;
   }
-  U.uBound.value = bodyBound(U); bodyMesh.material = bodyPick();
-  const prop = U.uProp.value; if (BODY.fall) U.uProp.value = 0;   // the lite program standing in: the first shape with the first shading, not the proposed shape half shaded
+  bodyMesh.material = bodyPick();
+  const prop = U.uProp.value; if (bodyMesh.material === BODY.lite) U.uProp.value = 0;   // avoid volumetric proposal passes on the compact path
+  U.uBound.value = bodyBound(U);   // after uProp: the compact path draws no proposal relief, so its bound needs no room for it
+  SEEK.draw(renderer, camera);
   renderer.setRenderTarget(sceneRT); renderer.render(scene, camera);
   if (L) { renderer.render(LAY.under, camera); U.uScale.value = s0; }
-  U.uProp.value = prop;
+  U.uProp.value = prop; EXPO.step(sceneRT.texture, camera, Math.min(.1, (performance.now() - (EXPO.t ?? 0)) / 1000)); EXPO.t = performance.now();
   FB.uPrev.value = fbA.texture; FB.uScene.value = sceneRT.texture;
   renderer.setRenderTarget(fbB); renderer.render(fbScene, camera);
   const t = fbA; fbA = fbB; fbB = t;
@@ -396,7 +392,7 @@ pet.onOrganism?.((o) => {
   if (on === ORG.on && key === ORG.key) { beingWorker.postMessage({ type: 'org-drive', on: drive }); return; }
   ORG.on = on; ORG.key = key; ORG.last = null; ORG.full = true; beingWorker.postMessage({ type: 'organism', on, drive, genome: o && o.genome, seed: o && o.seed, label: o && o.label });
 });
-window.__being = () => ({ B2, mind, phys, U, S, earFrame, tissueStats, intensity: an.state.intensity, intensityAbs: an.state.intensityAbs, character: an.state.character, FB, frameMs: lastFrameMs });
+window.__being = () => ({ B2, mind, phys, U, S, earFrame, tissueStats, intensity: an.state.intensity, intensityAbs: an.state.intensityAbs, character: an.state.character, beat: SHOW.phase, FB, frameMs: lastFrameMs });
 // lab: one row of the feeling against the model's reading of the music (scratch/affect-lab.cjs)
 window.__affect = () => { const b = ML.brain, mo = b ? b.moods : {}, mu = MAT.m.uniforms(); return {
   A: mind.arousal, V: mind.valence, mA: mind.musicArousal, mV: mind.musicValence, hasM: mind.contagion, groove: mind.groove, lock: mind.lock, daPh: mind.daPhasic, daAnt: mind.daAnticipation, daTon: mind.daTonic, mood: mind.mood, feel: mind.feeling(),
@@ -419,7 +415,7 @@ const unwrapRT = new THREE.WebGLRenderTarget(512, 256, { depthBuffer: false });
 function songPng() {   // a picture of what it remembers: its procedural skin for this song, unrolled
   paint(MEM.song, mind.traits.hue, songTex.image.data, songGlowTex.image.data, songGeneTex.image.data, MEM.geneDna || (MEM.geneDna = geneDna(SEED)), currentLook());
   songTex.needsUpdate = songGlowTex.needsUpdate = songGeneTex.needsUpdate = true;
-  morph.ensure();   // its bake may be waiting (deferred while the form is hidden)
+  morph.ensure(); U.uMorph.value = morph.texture;   // its bake may be waiting (deferred while the form is hidden)
   UNW.uTime.value = U.uTime.value; UNW.uSkinT.value = skin.texture; UNW.uMorphT.value = morph.texture; UNW.uLiving.value = Math.min(.8, MORPH.living);
   const prev = renderer.getRenderTarget(); renderer.setRenderTarget(unwrapRT); renderer.render(unwrapScene, camera);
   const px = new Uint8Array(512 * 256 * 4); renderer.readRenderTargetPixels(unwrapRT, 0, 0, 512, 256, px); renderer.setRenderTarget(prev);
@@ -528,6 +524,7 @@ async function onTrack(t) {
   let prior = null; try { prior = JSON.parse(localStorage.getItem('being-groove-' + SEED) || 'null'); } catch {}
   timing.reset(prior);
   MEM.key = t.key;
+  reprise.reset();
   MIR.newSong(keyHash(t.key)); PLACE.ring.fill(-1); PLACE.cur = -1; Object.assign(SECT, { list: [], cur: -1, at: -1e9, known: false, kh: keyHash(t.key) | 1 });
   Object.assign(CHO, { t0: Math.max(0, an.total - Math.round(LATM.delay * 48)) / SR, secs: [], drops: [], known: [], knownDrops: [], match: 0 });
   VOICE.love.fill(0); VOICE.chroma.fill(0); voice.interrupt();
@@ -570,6 +567,11 @@ function memoryHear(e) {
   if (a.n < 10 || !MEM.ready) return;
   for (let k = 0; k < 28; k++) a.amp[k] /= a.n;
   const frame = { amp: a.amp, onset: a.onset, rough: a.rough / a.n, sub: a.sub, level: a.level };
+  // Copy the rendered phrase, never the mutable Three uniforms themselves.
+  reprise.hear(frame, { light: U.uLight.value.clone(), metal: U.uMetal.value.clone(),
+    pressure: U.uPressure.value.clone(), wide: U.uWide.value, chaos: U.uChaos.value,
+    speed: U.uTurbSpeed.value, shown: MAT.m.shown.slice(), pose: q.clone(),
+    scale: phraseBaseScale, size: T.size, reach: T.reach, extensions: LOBE_R.slice() });
   if (a.level > .008) {   // it only learns from sound, not from silence
     featureOf(frame, MEM.feat);
     MEM.song.learn(MEM.feat, .1); MEM.general.learn(MEM.feat, .1);
@@ -684,6 +686,14 @@ function choAnticip() {
   for (const d of CHO.knownDrops) { const u = d - ts; if (u > 0 && u < 4) a = Math.max(a, 1 - sm(.3, 4, u)); }
   return a;
 }
+/* light round the body and every effect softly at once (being/page/around.mjs): off by default, not even loaded until switched on */
+const AROUND = { on: false, it: null };
+function setAround(v, keep = true) {
+  AROUND.on = !!v; if (keep) try { localStorage.setItem('on-around', AROUND.on ? '1' : '0'); } catch {}
+  if (AROUND.on && !AROUND.it) AROUND.it = import('./page/around.mjs').then((m) => m.createAround()).catch((e) => { console.error('around:', e.message); AROUND.it = null; return null; });
+  AROUND.it?.then((a) => a?.set(AROUND.on));
+}
+setTimeout(() => { try { if (localStorage.getItem('on-around') === '1') setAround(true, false); } catch {} });
 function setMirror(v) { MIRROR.on = !!v; try { localStorage.setItem('on-mirror', MIRROR.on ? '1' : '0'); } catch {} }
 function setMirrorGain(v) { if (!Number.isFinite(+v)) return; MIRROR.gain = THREE.MathUtils.clamp(+v, .5, 3); try { localStorage.setItem('on-mirror-gain', String(MIRROR.gain)); } catch {} }
 function clockStep(dt) {   // the beat the mind follows: at the analysed time, on the organ's own clock
@@ -904,6 +914,8 @@ const SAT = Array.from({ length: NS }, (_, i) => ({ ax: new THREE.Vector3(0, 1, 
 const TD = Array.from({ length: NT }, (_, i) => ({ a: new THREE.Vector3(0, 1, 0), aT: new THREE.Vector3(0, 1, 0), ph: i * 2.1, sp: .3 + .06 * i, wv: 0, wvT: 0, wt: 0, wph: i * 1.3 }));   // wv: how much it undulates (a tail, a tongue)
 const v1 = new THREE.Vector3(), v2 = new THREE.Vector3();
 const e3 = new THREE.Euler(), qE = new THREE.Quaternion(), q = new THREE.Quaternion(), dir = new THREE.Vector3();
+const phrasePose = new THREE.Quaternion(), phrasePressure = new THREE.Vector4();
+let phraseWidth = 0, phraseChaos = 0, phraseSpeed = 0, phraseBaseScale = 1, phraseScale = 1;
 function randUnit(v) { const z = Math.random() * 2 - 1, a = Math.random() * 6.2831853, s = Math.sqrt(1 - z * z); return v.set(s * Math.cos(a), s * Math.sin(a), z); }
 function reseed(silent) {   // a new form: another lobe orientation and another way for the drops to arrive
   randUnit(S.axis); randUnit(S.bias); S.biasAmt = Math.random() < .5 ? 0 : .35 + Math.random() * .5; S.swirl = (Math.random() < .5 ? -1 : 1) * (.35 + Math.random() * .6);
@@ -1066,6 +1078,7 @@ pet.onQuality?.(v => { QUAL.res = Math.min(1, Math.max(.4, +v?.res || 1)); QUAL.
 const HATCH = { t: -1, swapped: false, A: 1.4, B: 2.8 };
 let LAST_TRACK = null;
 async function hatchSwap() {   // at the darkest point: everything that is the being changes hands
+  reprise.reset();
   saveLife(); try { await saveSong(false); await saveGeneral(); } catch {}   // the old being keeps its memories, under its own seed
   SEED = (Math.random() * 2147483647) | 0; try { localStorage.setItem('being-seed', String(SEED)); } catch {}
   mind = createMind(traitsFor(SEED), { earCF: EAR_CF });
@@ -1159,12 +1172,12 @@ function deriveChar() {
 function placeSats(dt, bass, xc) {
   const sc = Math.min(1.2, Q.harm * .8 + Q.den * .2 * Math.min(1, Q.harm * 2)), k = 1 - Math.exp(-dt * 1.2), speed = (.5 + .9 * Q.den + .6 * xc) * T.spin, R = U.uShellR.value;
   for (let i = 0; i < NS; i++) {
-    const o = SAT[i], w = U.uS.value[i], thr = .45 + .1 * i, pres = sm(thr - .07, thr + .07, sc) * S.awake;
+    const o = SAT[i], w = U.uS.value[i], thr = .7 + .16 * i, pres = sm(thr - .07, thr + .07, sc) * S.awake * (i === 0 ? .64 : .45 * MAT.m.shown[15]);
     if (pres < .01) { w.w = 0; continue; }
     o.ax.lerp(o.axT, k).normalize();
     o.b.addScaledVector(o.ax, -o.b.dot(o.ax)); if (o.b.lengthSq() < 1e-4) o.b.set(o.ax.y, -o.ax.x, 0); o.b.normalize();
     o.ph += dt * o.sp * speed;
-    const rad = R + .17 + .07 * i, cs = Math.cos(o.ph), sn = Math.sin(o.ph);
+    const rad = R + .09 + .045 * i, cs = Math.cos(o.ph), sn = Math.sin(o.ph);
     v1.copy(o.ax).cross(o.b);
     v2.copy(o.b).multiplyScalar(cs).addScaledVector(v1, sn).multiplyScalar(rad);
     v2.x += S.pan * .16 * T.pan * pres; v2.y += THREE.MathUtils.clamp(S.high * .5, -.12, .12) * T.height * pres;
@@ -1219,6 +1232,13 @@ function hitDrop(size) {   // a drop launched by a hit, scaled by the Amount sli
 }
 function spawnShard(size) { spawnDrop(size, true); }   // fracture: a faceted shard that splits off outward, then falls back
 function spawnDrop(size, shard) {
+  if (!shard) {
+    const mercury = MAT.m.shown[15] || 0;
+    const budget = Math.round(1 + 4 * mercury + 2 * S.drop);
+    let count = 0;
+    for (let i = 0; i < ND; i++) if (D.a[i] && !D.sh[i] && ++count >= budget) return;
+    size *= .62 + .38 * mercury;
+  }
   let k = -1, best = 1e9;
   for (let i = 0; i < ND; i++) { if (!D.a[i]) { k = i; break; } const r = Math.hypot(D.p[3 * i], D.p[3 * i + 1], D.p[3 * i + 2]); if (r < best) { best = r; k = i; } }
   if (motifOn() && SHOW.gate > .2) { const sl = slotNow(); if (sl !== SECT.slot) { SECT.slot = sl; SECT.nth = 0; } withSeed(motifSeed(0x400 + (SECT.nth++ & 31) + (shard ? 64 : 0), true), () => randUnit(dir)); }   // following: the same 16th of the bar, the same places
@@ -1226,7 +1246,7 @@ function spawnDrop(size, shard) {
   if (S.biasAmt) { dir.addScaledVector(S.bias, S.biasAmt * 2).normalize(); }
   if (S.spawnPan) dir.x += S.spawnPan * 3.4 * T.pan;   // drops gather on the side the sound came from
   dir.y += THREE.MathUtils.clamp(S.high * 5, -.8, .8) * T.height; dir.normalize();   // and lean up for bright sound, down for dark
-  const rad = shard ? .5 + Math.random() * .08 : 1 + Math.random() * .2;
+  const rad = shard ? .5 + Math.random() * .08 : .64 + Math.random() * .18;
   D.p[3 * k] = dir.x * rad; D.p[3 * k + 1] = dir.y * rad; D.p[3 * k + 2] = dir.z * rad;
   D.v[3 * k] = D.v[3 * k + 1] = D.v[3 * k + 2] = 0; D.r[k] = size * T.dropSize; D.a[k] = 1; D.sh[k] = shard ? 1 : 0; D.age[k] = 0; D.nm[k] = 0;
 }
@@ -1235,8 +1255,8 @@ function spawnDrop(size, shard) {
    stepDrops brings them back together and they merge again. Following the sound, the split's direction comes from the slot
    in the bar, so a figure that returns splits the same way. LIFE.mercury off: no splits, no spiral (the page as before). */
 const SPLIT = new THREE.Vector3(), RAD = new THREE.Vector3();
-function splitDrops(s) {
-  if (!LIFE.mercury) return;
+function splitDrops(s, forced = false) {
+  if (!LIFE.mercury || (!forced && MAT.m.shown[15] < .18 && S.drop < .5)) return;
   const quick = MAT.m.shown[15] || 0;   // quicksilver splits more readily
   for (let n = s > .75 || quick > .3 ? 2 : 1; n > 0; n--) {
     let i = -1, j = -1, br = .028 - .01 * quick;
@@ -1402,6 +1422,10 @@ function placeLobes(dt, t, st, kickV) {
   S.step += (S.stepT - S.step) * (1 - Math.exp(-dt * 3.5));
   S.q0.slerp(S.q0t, 1 - Math.exp(-dt * 1.6));
   e3.set(S.spin * .7 + .5 * S.jitS.x + S.flowRot * .5, S.spin * .45 + .5 * S.jitS.y + S.flowRot, S.spin * .3 + S.step + sway * (.3 + 1.1 * S.xc) * T.sway + .5 * S.jitS.z); qE.setFromEuler(e3); q.copy(S.q0).multiply(qE);
+  if (reprise.mix && T.spin > 0) {
+    phrasePose.slerp(reprise.target.pose, -Math.expm1(-dt * 10));
+    q.slerp(phrasePose, reprise.mix);
+  } else phrasePose.copy(q);
   let maxN = .18; for (let j = 0; j < NOTES; j++) if (notes[j] > maxN) maxN = notes[j];
   const thrN = .46 - .38 * Math.min(1, Q.harm), sizeF = 1.3 - .65 * Math.min(1, Q.harm), pan = S.pan * T.pan, hi = THREE.MathUtils.clamp(S.high * 3, -.7, .7) * T.height;
   const hdt = Math.min(dt, .04);
@@ -1420,7 +1444,10 @@ function placeLobes(dt, t, st, kickV) {
     const side = 1 + .35 * Math.abs(pan) * Math.max(0, dir.x * Math.sign(pan));
     const extTarget = (.04 + v * (.22 + .75 * S.xc)) * T.reach * (1 + kickV * .4) * (1 - .45 * TN) * side * v + (v > 0 ? .04 : 0);
     // Viscoelastic spring-damper for organic lobe extension overshoot and smooth retraction
-    const aLobe = 110 * (extTarget - LOBE_R[j]) - 14 * LOBE_V[j];
+    // Recall reach, not note strength: a newly played note still articulates immediately.
+    const rememberedReach = reprise.target?.reach === T.reach && v > 0 ? reprise.target.extensions[j] : 0;
+    const reach = rememberedReach > .01 ? extTarget + (rememberedReach - extTarget) * .58 * reprise.mix : extTarget;
+    const aLobe = 110 * (reach - LOBE_R[j]) - 14 * LOBE_V[j];
     LOBE_V[j] += hdt * aLobe;
     LOBE_R[j] = Math.max(0, LOBE_R[j] + hdt * LOBE_V[j]);
     const wTarget = v > 0 ? (.072 + v * .125 + bass * .03) * T.lobes * sizeF : 0;
@@ -1744,7 +1771,7 @@ function devFrame(now) {
       cast: U.uCast.value.toArray().map((x) => num(x)), ...EXT.matSnap?.(MAT) },
     memory: { title: MEM.meta ? MEM.meta.title : null, artist: MEM.meta ? MEM.meta.artist : null, album: MEM.meta ? MEM.meta.album : null, plays: MEM.meta ? MEM.meta.plays : 0,
       familiarity: MEM.song ? num(MEM.song.familiarity) : 0, experience: MEM.song ? num(MEM.song.experience, 1) : 0, known: MEM.known },
-    proposals: PROP.on, mirror: MIRROR.on, mirrorGain: MIRROR.gain, fx: { ...FX }, glitch: { ...GLX }, rise: window.__rise(), journey: window.__journey(), ...EXT.snap?.(),
+    proposals: PROP.on, mirror: MIRROR.on, mirrorGain: MIRROR.gain, around: AROUND.on, fx: { ...FX }, glitch: { ...GLX }, rise: window.__rise(), journey: window.__journey(), ...EXT.snap?.(),
     look: { light: U.uLight.value.toArray().map((x) => num(x)), metal: U.uMetal.value.toArray().map((x) => num(x)), glow: num(U.uGlow.value), stainAmt: num(U.uStainA.value) },
     tune: { user: { ...ML.user }, live: Object.fromEntries(Object.entries(T).map(([k, v]) => [k, num(v)])) }, dials: { rhythm: DIALS.rhythm, sync: DIALS.sync },
     dev: DEV, seed: SEED, log: blog.slice(0, 8), events: DEV_EV.slice(-30), orgDrive: ORGD.on || ORGD.k > 0 ? orgSnap() : null, cellab: CELLAB ? CELLAB.snap() : null,
@@ -1782,6 +1809,7 @@ function devCommand(c) {
     case 'journey': window.__journey(c.v); break;
     case 'mirror': setMirror(c.v); break;
     case 'mirrorGain': setMirrorGain(c.v); break;
+    case 'around': setAround(c.v); break;
     case 'life': setLife(c.name, c.v); break;
     case 'fx': if (c.name in FX) { FX[c.name] = !!c.v; try { localStorage.setItem('on-fx', JSON.stringify(FX)); } catch {} } break;
     case 'voice': if (['off', 'whisper', 'sing'].includes(c.v)) { voice.mode = c.v; try { localStorage.setItem('being-voice', c.v); } catch {} } break;
@@ -2128,7 +2156,8 @@ function materials(dt, t, m) {
   const sec = an.state.structure.section | 0;
   if (sec !== MAT.section) { if (MAT.section >= 0) materialGate('a new section', .7); MAT.section = sec; }
   if (S.drop > .9) materialGate('the drop', 1);
-  MAT.m.step(dt, aff, { force: DEV.mat >= 0 ? DEV.mat : undefined, dna: MAT.dna });
+  MAT.m.step(dt, aff, { force: DEV.mat >= 0 ? DEV.mat : undefined, dna: MAT.dna,
+    recalled: reprise.target?.shown, recallMix: reprise.mix });
   const { ids, w } = window.__matSlots || MAT.m.uniforms();   // lab: __matSlots = { ids, w } pins a mix
   for (let s = 0; s < 4; s++) { U.uMid.value[s] = ids[s]; U.uMw.value[s] = w[s]; }
   { const E = MAT.echo || (MAT.echo = { buf: new Float32Array(64), i: 0, acc: 0 }); E.acc += dt; while (E.acc > .02) { E.acc -= .02; E.buf[E.i = (E.i + 1) % 64] = U.uKick.value; }   // 20 ms taps
@@ -2174,7 +2203,10 @@ const FIELD = (() => {
     const h = Math.max(0, Math.min(1, (px * bx + py * by + pz * bz) / bb)); return Math.hypot(px - bx * h, py - by * h, pz - bz * h) - (a.w + (b.w - a.w) * h); };
   function dist(x, y, z) {
     const px = x / (1 + U.uWide.value), k = U.uK.value;
-    let d = Math.abs(Math.hypot(px, y, z) - U.uShellR.value * (1 + (U.uProp.value > .5 ? .14 * U.uPWa.value.w : 0))) - Math.max(0, U.uThick.value);   // (the proposed air breathes the body out)
+    const radius = Math.hypot(px, y, z), inv = 1 / Math.max(radius, .001);
+    const a = px * inv, b = y * inv, P = U.uPressure.value;
+    const wave = P.x * a * (a*a - 3*b*b) + P.y * b * (3*a*a - b*b) + P.z * (a*a - b*b);
+    let d = Math.abs(radius - U.uShellR.value * (1 + wave + (U.uProp.value > .5 ? .14 * U.uPWa.value.w : 0))) - Math.max(0, U.uThick.value);
     for (const L of U.uL.value) if (L.w > .001) d = smin(d, Math.hypot(px - L.x, y - L.y, z - L.z) - L.w, k);
     for (const D of U.uD.value) if (D.w > .001) d = smin(d, Math.hypot(px - D.x, y - D.y, z - D.z) - D.w, k * .8);
     for (const S of U.uS.value) if (S.w > .001) d = smin(d, Math.hypot(px - S.x, y - S.y, z - S.z) - S.w, k * .7);
@@ -2277,13 +2309,12 @@ function boltFrame(dt) {
     if (a.r > .045 && BOLT.e > .4 && made < 1 && Math.random() < .8 * e * dt) { boltCorona(a, Math.random, e); made++; }
   }
 }
-window.__fx = (kind, n = 20) => { if (kind === 'split') { splitDrops(1); return dropsAlive; } particles.burst(kind, n, U.uShellR.value); return n; };   // lab: shed a kind of particle now, or split the drops
+window.__fx = (kind, n = 20) => { if (kind === 'split') { splitDrops(1, true); return dropsAlive; } particles.burst(kind, n, U.uShellR.value); return n; };   // lab: shed a kind of particle now, or split the drops
 window.__arcs = () => ({ on: !!LIFE.lightning, ok: boltOk(), calm: CALM, bounce: BOUNCE.on, electric: +BOLT.e.toFixed(2), balls: BOLT.nb, links: BOLT.links, hits: BOLT.hits, bolts: BOLT.L.count, arcs: BOLT.A.count, segments: BOLT.lit });   // lab: why there are (no) arcs
 window.__bolt = (kind = 'out') => { boltStrike(Math.random, 1, kind); return BOLT.L.count; };   // lab
-function bodyPoint() {   // a point on the body's visible face, in window coordinates
-  const a = Math.random() * Math.PI * 2, b = Math.acos(.35 + .6 * Math.random()), R = U.uShellR.value * (.8 + .25 * Math.random());
-  const x = Math.sin(b) * Math.cos(a) * R, y = Math.sin(b) * Math.sin(a) * R, z = Math.cos(b) * R, k = 1.6 / (4.2 * U.uZoom.value - z) * U.uScale.value;
-  return [x * k + U.uShift.value.x, y * k + U.uShift.value.y];
+function bodyPoint() {   // direction on the front hemisphere, projected each frame
+  const a = Math.random() * Math.PI * 2, b = Math.acos(.35 + .6 * Math.random());
+  return [Math.sin(b) * Math.cos(a), Math.sin(b) * Math.sin(a)];
 }
 let CALM = false;   // Settings > Calm: no sudden flashes (the dance is switched off from main.cjs through the bounce)
 pet.onCalm?.(v => { CALM = !!v; });
@@ -2324,10 +2355,8 @@ function flourishFrame(dt, t) {
   const wMars = wp[12] + .45 * (wp[17] + wp[24] + wp[33]), wSun = wp[13] + .45 * (wp[21] + wp[34]), wSat = wp[10] + .45 * (wp[26] + wp[27] + wp[31]);
   const wStar = wp[13] + .6 * wp[16] + .5 * wp[15] + .6 * wp[14] + .45 * (wp[19] + wp[20] + wp[21] + wp[22] + wp[23] + wp[27] + wp[28] + wp[29] + wp[30] + wp[32] + wp[34] + wp[35] + wp[37]);
   const caG = CELLAB ? CELLAB.particleGain() : null;   // the automaton surfacing amplifies its own material's particles
-  // bubbles: water and its stones (amber, malachite, selenite: Cancer, Scorpio, Pisces), the Moon's silver and quicksilver, and chill
-  // music (low arousal, the model's 'relaxed'), flowing music more; intense music fewer
-  const relaxed = c01(Math.max((.48 - mind.arousal) / .3, ML.brain && ML.brain.moods && Number.isFinite(ML.brain.moods.relaxed) ? (ML.brain.moods.relaxed - .3) / .5 : 0));
-  const wBub = (wp[7] + .45 * (wp[20] + wp[24] + wp[28]) + .2 * (wp[33] + wp[36]) + .5 * wp[16] + .4 * wp[15] + .25 * wp[1]) * (.55 + .9 * relaxed) + .35 * relaxed * (.4 + .6 * c01(Q.flow));
+  // Only actual water in the rendered mix sheds bubbles, not silver or calm music.
+  const water = waterPresence(U.uMid.value, U.uMw.value);
   // how electric the moment is: Jupiter above all (tin, its stones lazuli and selenite, its gems royal amethyst and emerald amber),
   // then storms heard in the sound, a little from iron and fire and from very intense or rough music
   const wJup = wp[11] + .45 * (wp[25] + wp[28]) + .5 * (wp[32] + wp[35]);
@@ -2341,9 +2370,10 @@ function flourishFrame(dt, t) {
   boltFrame(dt);
   BOLT.flash = BOLT.L.step(dt) * awake; BOLT.A.step(dt);   // only a strike flashes the body; the small arcs crackle without lighting it
   BOLT.lit = awake > .05 ? BOLT.A.write(BOLT.buf, 384, BOLT.L.write(BOLT.buf, 384)) : 0; particles.lines(BOLT.buf, BOLT.lit);   // the strikes first
-  const rates = [70 * (wFire + .5 * wMars + .4 * wSun) * (.4 + A), 60 * wBub * (1 - .5 * ENG.base), 130 * wAir, 30 * (wEarth + .6 * wSat), 20 * wStar, 0, 0, 0, 110 * wAir * (.5 + A)].map((x, k) => x * awake * (caG ? caG[k] : 1));
+  const rates = [70 * (wFire + .5 * wMars + .4 * wSun) * (.4 + A), 1.4, 130 * wAir, 30 * (wEarth + .6 * wSat), 20 * wStar, 0, 0, 0, 110 * wAir * (.5 + A)].map((x, k) => x * awake * (caG ? caG[k] : 1));
   const kick = U.uKick.value; if (kick > .7 && FLO.kick <= .7 && (wFire + wMars) > .2) particles.burst('spark', Math.round(10 * (wFire + wMars)), U.uShellR.value); FLO.kick = kick;
-  particles.step(dt, rates, U.uShellR.value, t, { field: FIELD, beat: U.uBeatPulse.value, kick: U.uKick.value, arousal: mind.arousal });
+  particles.step(dt, rates, U.uShellR.value, t, { field: FIELD, beat: U.uBeatPulse.value, kick: U.uKick.value, arousal: mind.arousal, water,
+    accents: look.fx.sparks && !CALM && T.glints > 0 ? awake * S.awake * (1 - EXT.lead) : 0, hat: U.uHat.value, pressure: U.uPressure.value });
   FLO.g.step(dt);
   for (let i = 0; i < 6; i++) { const g = FLO.g.slots[i]; U.uGl.value[i].set(g.x, g.y, g.size, g.i); U.uGlR.value[i] = g.rot; }
   U.uGlisten.value = FLO.g.glisten;
@@ -2452,6 +2482,7 @@ function morphSection() {   // a new section: the song's form evolves a step (de
   if (MIRROR.on) { const pl = placeNow(); if (pl >= 0) { if (pl !== PLACE.cur) { PLACE.cur = pl; MORPH.evolved = placeGenome(pl); } return; } }
   MORPH.evolved = mutate(MORPH.evolved || MORPH.song, (keyHash(MEM.key) ^ Math.imul(MORPH.sec, 7919)) >>> 0, .1);
 }
+window.__morphRead = () => ({ faces: morph.read(), U: morph.uniforms });   // lab: values the skin holds that are not numbers, by face
 window.__morphBench = (opts = {}, w = null, n = 10) => {   // lab: GPU time of one bake (ms), synced with a pixel read
   const m = createMorph(renderer, THREE, opts), g = JSON.parse(JSON.stringify(MORPH.cur));
   if (w) { for (const f of MORPH_FAMILIES) g.w[f] = 0; Object.assign(g.w, w); }
@@ -2491,7 +2522,8 @@ function pressureTick(dt) {
   for (const e of evs) { if (e.type === 'burst' && !window.__noBurst) beadsOn('pressure'); else if (e.type === 'gather') beadsOff(); }   // lab: __noBurst keeps it whole
   // subdividing takes ~1.8 s (a wave across the body), melting ~1.3 s
   BEAD.a = BEAD.on ? Math.min(1, BEAD.a + dt / 1.8) : Math.max(0, BEAD.a - dt / 1.3);
-  U.uHide.value = c01((BEAD.a - .06) / .2);   // the liquid fades while the beads are still big and touching
+  { const o = beads.uniforms.uBOrigin.value; U.uBWave.value.set(o.x, o.y, o.z, BEAD.a); }   // the metal dissolves where the wave of beads passes (shaders.mjs)
+  U.uHide.value = c01((BEAD.a - .8) / .16);   // and once it has gone all round, the shell is not drawn at all
   beads.mesh.visible = BEAD.a > .001;
   beads.uniforms.uBA.value = BEAD.a;
 }
@@ -2530,6 +2562,14 @@ function matShape() {   // the materials lend the body their form: fire and Mars
   U.uFrac.value = Math.max(U.uFrac.value, .55 * w[9] + .3 * w[10]); U.uGrain.value = Math.max(U.uGrain.value, .6 * w[9]);
   U.uWob.value *= 1 + 1.1 * w[7] + .8 * w[8] + .5 * w[15];
   U.uIntr.value = Math.max(U.uIntr.value, .45 * w[7] + .8 * w[15]);
+}
+const LAYER_OF = Object.fromEntries(Object.values(LAYERS).flatMap((g) => Object.entries(g).map(([n, [k]]) => [k, n])));
+// what the orchestra (being/page/orchestra.mjs) may raise: never what a switch, Calm or the dashboard holds down
+function orchMay(key, layer = LAYER_OF[key]) {
+  if (key in DEV.uni || (window.__force && key in window.__force) || DEV.layer[layer] === 'off') return false;
+  if (key === 'uSpikes') return look.fx.spikes; if (key === 'uSparks') return look.fx.sparks && T.glints > 0; if (key === 'uGlisten') return look.fx.sparks && !CALM && T.glints > 0;
+  if (key === 'uCaA') return !!CELLAB?.CA.on.surface && !!U.uCa.value; if (key === 'uCvA') return !!CELLAB?.CA.on.inside;
+  return true;
 }
 function restRestore() {   // give every layer back the value it computed itself
   for (const [k, v] of REST.saved) { const u = U[k].value; if (Array.isArray(u)) u.forEach((x, i) => { x.w = v[i]; }); else U[k].value = v; }
@@ -2774,6 +2814,7 @@ renderer.setAnimationLoop(ts => {
     while (S.trickle >= 1) { S.trickle -= 1; S.spawnPan = S.pan; spawnDrop(.04 + .05 * Math.max(kickV, snareV)); }
   }
   const frozen = S.freeze > 0; if (frozen) S.freeze--;   // glitch stutter: motion holds for a few frames
+  const recallMix = reprise.step(dt), remembered = reprise.target;
   if (!frozen) stepDrops(dt, S.tension, (.15 + X * 1.1) * T.fall, bs.bpm);
   const pulseBeat = Math.pow(.5 + .5 * Math.cos(2 * Math.PI * bs.phase), 3) * (MIRROR.on ? CLK.trust : c01(mind.lock * 1.5)) * (1 - SLEEP.z);   // only a pulse it is actually locked to (following: one the clock trusts)
   U.uShellR.value = R_SHELL + BOUNCE.k * kickV * (.01 + .05 * X) * S.awake * T.jolt;
@@ -2800,7 +2841,9 @@ renderer.setAnimationLoop(ts => {
   U.uKick.value = Math.max(kickV, S.drop) * S.awake;
   U.uHat.value = hatV * S.awake;
   U.uSpikes.value = look.fx.spikes ? (.01 + hatV * .02 + S.tension * .07) * S.awake * T.spikes * (.4 + 1.5 * cu.brightness) * (1 - .7 * Math.min(1, Q.flow)) : 0;
-  U.uSpikeF.value = (12 + st.centroid * 10) * T.spikeDetail * (.7 + .9 * cu.brightness) * (.8 + .5 * Q.den);
+  // Keep the fast hi-hat attack in height; let spacing drift rather than snapping every ridge to a new location.
+  const spacing = (12 + st.centroid * 10) * T.spikeDetail * (.7 + .9 * cu.brightness) * (.8 + .5 * Q.den);
+  U.uSpikeF.value = ease(U.uSpikeF.value, spacing, dt, .14, .22);
   U.uSpikeP.value = 2 + 3 * cu.brightness; U.uCrisp.value = c01((cu.brightness - .35) * 1.5); U.uCool.value = Math.max(-1, Math.min(1, (cu.brightness - .4) * 2.2));
   U.uFilm.value = Math.min(1, (look.finish === 'iridescent' ? .85 : look.fx.film ? .35 + st.centroid * .4 : 0) * T.film);
   U.uSparks.value = look.fx.sparks ? .5 * T.glints : 0;
@@ -2831,6 +2874,13 @@ renderer.setAnimationLoop(ts => {
   const breath = (quiet * .012 + awakeB * (.005 + .012 * BREATH.sigh)) * Math.sin(2 * Math.PI * SLEEP.bp);
   const beingScale = rawScale * (1 + .07 * mind.daAnticipation - .06 * B.recoil + .03 * B.flinch) + breath;
   U.uScale.value = Math.max(.45, beingScale <= 1 ? beingScale : 1 + .18 * Math.tanh((beingScale - 1) / .18));
+  // Match the broad silhouette before later dance, breathing and hit modifiers.
+  // Never feed their final scale back into the input on the next chorus.
+  if (recallMix && remembered.size === T.size) {
+    phraseScale += (remembered.scale - phraseScale) * -Math.expm1(-dt * 10);
+    U.uScale.value += (phraseScale - U.uScale.value) * .72 * recallMix;
+  } else phraseScale = U.uScale.value;
+  phraseBaseScale = U.uScale.value;
   // energy sets the texture slowly: calm is thick and syrupy, intense is thin and separate
   S.k += (THREE.MathUtils.lerp(.38, .08, X) * T.visc * (1 + .3 * Math.min(1, Q.flow)) * (1 + wt * .4) - S.k) * (1 - Math.exp(-dt * 2)); U.uK.value = S.k;   // calm: thick and syrupy; wild: thin and splitting
   if (look.light === 'rng') lightTo.setRGB(rngRgb[0], rngRgb[1], rngRgb[2]);
@@ -2846,10 +2896,12 @@ renderer.setAnimationLoop(ts => {
   { const ml = materialLight(MAT.m.shown); if (ml) lightTo.lerp(COS.c.setRGB(...ml.rgb), ml.w); }   // what it is made of colours its light
   if (COS.t && COS.t.light) lightTo.lerp(COS.c.setRGB(...COS.t.light.rgb), COS.t.light.w);   // the sky modes' light
   if (ORGD.k > 0) lightTo.lerp(ORGD.col, ORGD.colW * ORGD.k);   // the organism's chromatophores and feeling tint the light (ORGD, by strength)
+  if (recallMix && look.light === 'being') lightTo.lerp(remembered.light, recallMix);
   U.uLight.value.lerp(lightTo, 1 - Math.exp(-dt * 1.5));
   { const m = FINISH[look.finish] || FINISH.chrome; metalTo.setRGB(m[0], m[1], m[2]).lerp(lightTo, .1); if (COS.t && COS.t.metal) metalTo.lerp(COS.c.setRGB(...COS.t.metal.rgb), COS.t.metal.w); }
   metalTo.lerp(COS.c.setHSL(BUILD.tint[0], BUILD.tint[1], .6), .2);   // its own tint in the metal
   if (ORGD.k > 0) metalTo.lerp(ORGD.col, ORGD.metalW * ORGD.k);   // and the metal itself takes its skin's colour (ORGD, by strength)
+  if (recallMix && look.finish === 'chrome') metalTo.lerp(remembered.metal, recallMix);
   U.uMetal.value.lerp(metalTo, 1 - Math.exp(-dt * 2));
   // glow follows level and dopamine, which can step in one frame: eased (rise ~80 ms, fall ~400 ms) so it swells, never cuts
   { const g = (.28 + S.awake * (.22 + X * .55 + st.level * .25)) * (.6 + .75 * Math.min(loudF, .2 + .8 * ENG.base) + contrast) * T.glow * (1 + .35 * Math.max(0, mind.daPhasic) + .4 * B.chill) * COS.glow * (1 + EXT.glow) * (1 + ORGD.glow) * (MIRROR.on ? mirGlow(dt) : 1) * (1 + AWE.glow) * (1 + .9 * BOLT.flash);
@@ -2857,7 +2909,25 @@ renderer.setAnimationLoop(ts => {
   cosmosFrame(dt);
   U.uFilm.value = Math.max(U.uFilm.value, B.chill * .9, COS.film);
   if (!frozen) time += dt * (.3 + S.awake * .7) * (1 + .4 * Q.den - .3 * Q.flow) * (.65 + .35 * mind.energy) * COS.flow * (MIRROR.on ? MIR.out.surge : 1);
+  const surfaceDt = time - U.uTime.value;
   U.uTime.value = time; U.uAwake.value = S.awake;
+  stepPressure(U.uPressure.value, frozen ? 0 : dt, kickV * T.jolt, st.bass, st.lead, st.pads, hatV, S.awake * (1 - SLEEP.z));
+  if (recallMix && !frozen) {
+    // Bring back the turning contour, but always leave the kick and hats live.
+    const p = U.uPressure.value, easePhrase = -Math.expm1(-dt * 12);
+    phrasePressure.lerp(remembered.pressure, easePhrase);
+    phraseWidth += (remembered.wide - phraseWidth) * easePhrase;
+    phraseChaos += (remembered.chaos - phraseChaos) * easePhrase;
+    phraseSpeed += (remembered.speed - phraseSpeed) * easePhrase;
+    p.x += (phrasePressure.x - p.x) * recallMix;
+    p.y += (phrasePressure.y - p.y) * recallMix;
+    if (T.width > 0) U.uWide.value += (phraseWidth - U.uWide.value) * recallMix * .65;
+    if (T.turb > 0) U.uChaos.value += (phraseChaos - U.uChaos.value) * recallMix * .5;
+    if (T.turbSpeed > 0) U.uTurbSpeed.value += (phraseSpeed - U.uTurbSpeed.value) * recallMix * .7;
+  } else if (!recallMix) {
+    phrasePressure.copy(U.uPressure.value);
+    phraseWidth = U.uWide.value; phraseChaos = U.uChaos.value; phraseSpeed = U.uTurbSpeed.value;
+  }
   beingBody(dt, t);
   S.look.lerp(S.lookTo, 1 - Math.exp(-dt * 3)); U.uLook.value.copy(S.look);
   if (look.hud && f0 - hudT > 66) { hudT = f0; updateHud(f0, st); }
@@ -2878,17 +2948,22 @@ renderer.setAnimationLoop(ts => {
   hatchFrame(dt); formFrame(dt); reactFrame(dt);
   aweFrame(dt); thinkFrame(dt); fidgetFrame(dt);
   beadsFrame(dt);
+  advanceSurface(U.uSurfacePhase.value, surfaceDt, U.uChaos.value, U.uTurbSpeed.value, U.uAro.value);
   gpuPoll(); QUAL.gpu = FTM.poll();
   // fast asleep (silence: shell whole, breathing at ~0.2 Hz, everything dimmed), or capped by the governor on a fast display: draw every other frame. The aura runs two of its passes in one
   // (x -> d*d*x + (1+d)*g*scene is exactly two applications of x -> d*x + g*scene), so its trails fade at the same rate
   const half = (SLEEP.z > .98 || QUAL.cap > 0) && !window.__noHalf;
   if ((S.awake > .05 || ++skip % 3 === 0) && (!half || (++halfSkip & 1) === 0)) {
     if (half) { const d = FB.uDecay.value; FB.uGain.value *= 1 + d; FB.uDecay.value = d * d; }
+    const around = window.__around;   // (being/page/around.mjs, once it has been switched on)
+    if (around) { around.raise(U, REST.g, orchMay); CO.uBack.value = around.running ? 0 : 1; if (CELLAB) CELLAB.CA.seen = U.uCaA.value; }   // the orchestra's floors: only while this frame is drawn
+    try {
     FTM.begin();
-    if (U.uMorphA.value > .009 || window.__bakeAlways) gpuTime('bake', morph.ensure);   // the grown form is sampled (body, beads) only above .01: hidden, it is not baked
+    if (U.uMorphA.value > .009 || window.__bakeAlways) { gpuTime('bake', () => morph.ensure(window.__noSpread ? 1 : QUAL.bake)); U.uMorph.value = morph.texture; }   // the grown form is sampled (body, beads) only above .01: hidden, it is not baked
     CELLAB?.render(dt);
     gpuTime('body', renderBeing);
     FTM.end();
+    } finally { around?.lower(U); }   // whatever happens in the drawing, ON gets its own values back
   }
   if (window.__jumpWatch) jumpScan();
   if (look.hud && f0 - beingHudT > 66) { beingHudT = f0; drawBeing(); }

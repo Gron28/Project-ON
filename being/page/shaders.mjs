@@ -1,6 +1,13 @@
 // being/page/shaders.mjs - the page's GLSL: the body, its aura, the final composite and the unrolled memory picture
+import { withDirection } from './body-direction.mjs';
 import { SKIN_GLSL } from '../skin/lenia.mjs';
 import { CA_GLSL } from '../cellab/gpu.mjs';
+import { MATERIAL_LIGHT } from '../materials.mjs';
+
+// The compact program uses one palette lookup for all 33 sky materials.
+// Keep this data tied to the same IDs used by the mixer and the core light.
+const skyPalette = MATERIAL_LIGHT.slice(6).map(rgb =>
+  'vec3(' + rgb.map(x => x.toFixed(3)).join(',') + ')').join(',\n      ');
 
 /* the remembered skin's procedural vocabulary, shared by the body shader and the memory pictures */
 export const SONG_GLSL = /* glsl */`
@@ -41,7 +48,8 @@ export const SONG_GLSL = /* glsl */`
   }
 `;
 /* the body: a liquid-metal mass with lobes and falling drops, ray-marched around an analytic core of light (EXT: the local folder's pieces) */
-export const bodyFragment = ({ EXT, NOTES, ND, NT, TP, NS }) => `
+export const bodyFragment = (o) => withDirection(bodySource(o));
+const bodySource = ({ EXT, NOTES, ND, NT, TP, NS }) => `
   uniform vec2 uRes; uniform float uTime; uniform vec2 uLook; uniform float uScale; uniform vec2 uShift; uniform float uWide;
   uniform vec4 uL[ ${NOTES} ]; uniform vec4 uD[ ${ND} ]; uniform vec3 uNoteC[ ${NOTES} ];
   uniform vec4 uT[ ${NT * TP} ]; uniform vec4 uTB[ ${NT} ]; uniform float uRimK; uniform float uHaloK; uniform float uThinK; uniform vec4 uS[ ${NS} ];
@@ -49,7 +57,7 @@ export const bodyFragment = ({ EXT, NOTES, ND, NT, TP, NS }) => `
   uniform float uNoteTint; uniform vec3 uLight; uniform float uCoreR; uniform float uCoreI; uniform float uGlow; uniform float uK;
   uniform vec4 uGeo; uniform vec4 uRiseLive; uniform float uRise; uniform float uMaskR; uniform float uImm; uniform vec4 uRiseSeed; uniform float uRW[ 8 ]; uniform float uEther;
   uniform float uJour; uniform float uPeak; uniform float uPhen[ 8 ]; uniform float uCyA; uniform float uCyN; uniform float uCyPh; uniform vec3 uCyAx; uniform float uPhenT; uniform float uPhenK; uniform float uPhenS; uniform float uMarb; uniform float uIllum; uniform float uAbsorption; uniform float uJFlow; uniform float uJBars; uniform float uJPal;
-  uniform float uShellR; uniform float uThick; uniform float uOpen; uniform float uHalo; uniform float uChaos; uniform float uVar; uniform sampler2D uSkin; uniform float uSkinA; uniform float uZoom; uniform float uEnv; uniform float uTurbSpeed; uniform float uTurbDetail; uniform float uWob;
+  uniform float uShellR; uniform float uThick; uniform float uOpen; uniform float uHalo; uniform float uChaos; uniform float uVar; uniform sampler2D uSkin; uniform float uSkinA; uniform float uZoom; uniform float uEnv; uniform vec3 uSurfacePhase; uniform float uTurbDetail; uniform float uWob;
   uniform float uSpikes; uniform float uSpikeF; uniform float uFilm; uniform vec3 uMetal;
   uniform float uRing; uniform float uRingA; uniform float uRing2; uniform float uRing2A;
   uniform float uSparks; uniform float uMote; uniform float uAwake; uniform float uHat; uniform float uKick;
@@ -108,7 +116,8 @@ ${CA_GLSL}
   float pFbm( vec3 x ) { return .5 * pNoise( x ) + .3 * pNoise( x * 2.03 + 11.7 ) + .2 * pNoise( x * 4.1 + 23.1 ); }
   float propShape( vec3 p ) {   // in body units (the shell's radius is 1), times the shell radius at the end
     float R = uShellR, r = length( p ), s = 0.; vec3 dir = p / max( r, 1e-4 ), q = p / R;
-    if ( uPWa.x > .01 ) { float n = pFbm( dir * 1.5 - dir * uTime * ( .6 + .8 * uAro ) ); s += uPWa.x * ( n - .45 ) * ( .05 + .12 * uAro + .06 * uBeatPulse ); }   // fire: the surface only heaves gently; the flame itself is light (fireVolume)
+    // Advect the field upwards: multiplying the direction by elapsed phase would shrink its features indefinitely.
+    if ( uPWa.x > .01 ) { float n = pFbm( dir * 1.5 - vec3( 0., uSurfacePhase.y, 0. ) ); s += uPWa.x * ( n - .45 ) * ( .05 + .12 * uAro + .06 * uBeatPulse ); }
     if ( uPWa.y > .01 ) s += uPWa.y * .07 * uAro * uAro * ( pFbm( q * 3.2 + uTime * vec3( .9, -.7, .5 ) ) - .5 );   // water: glassy when calm, choppy when intense
     if ( uPWa.z > .01 ) s += uPWa.z * ( .22 * ( pFbm( dir * 1.7 + 4. ) - .5 ) + .07 * ( pFbm( dir * 4.5 + 1. ) - .5 ) );   // earth: relief cutting the shells round the nucleus (the rings themselves are shaded, not carved: carved grooves let rays skip the thin shell)
     if ( uPWa.w > .01 ) s += uPWa.w * ( .14 + .05 * sin( uTime * .7 ) + .08 * ( pFbm( dir * 2. + uTime * vec3( .3, .2, -.25 ) ) - .5 ) );   // air: the body breathes out, expansive
@@ -364,10 +373,20 @@ ${CA_GLSL}
     for ( int i = 0; i < 8; i++ ) if ( uHs[ i ].y > .01 ) { float l = hitAt( n, i ).y; c += l * ( uHs[ i ].x < .5 ? mix( uLight, vec3( 1., .45, .2 ), .5 ) * .5 : uHs[ i ].x < 1.5 ? vec3( 1., .97, .92 ) * .9 : vec3( .6, .9, 1. ) * 1.4 ); }
     return c * uHitA;
   }
+  uniform float uExpo, uSmooth, uStudio; uniform vec3 uBeamD[ 2 ], uBeamC[ 2 ]; uniform vec4 uGrade;   // (uSmooth, uStudio, uGrade: orchestra.mjs, 0 without it)
+  uniform vec4 uBWave;   // the bead wave: where it started, and how far it has come (beads.mjs uBOrigin, uBA)
+  uniform vec4 uPressure; uniform highp sampler2D uPre; uniform float uPreOn;
   float map( vec3 p ) {
     p.x /= 1. + uWide;
     float pr = uProp > .5 ? propShape( p ) : 0.;   // lab: the proposed materials move the shell itself outward from the nucleus
-    float d = ( abs( length( p ) - uShellR - pr ) - shellTh( p ) ) * ( uProp > .5 ? .6 : 1. );   // where thickness is <= 0 there is no metal: a hole the core shines through
+    // Smooth spherical harmonics: no seams at the poles, no atan in the march.
+    float radius = length( p );
+    vec2 xy = p.xy / max( radius, .001 );
+    vec2 sq = xy * xy;
+    vec2 petal = xy * vec2( sq.x - 3. * sq.y, 3. * sq.x - sq.y );
+    float wave = dot( petal, uPressure.xy ) + ( sq.x - sq.y ) * uPressure.z;
+    float thickness = shellTh( p );
+    float d = ( abs( radius - uShellR * ( 1. + wave ) - pr ) - thickness ) * ( uProp > .5 ? .6 : 1. );
     for ( int i = 0; i < ${NOTES}; i++ ) if ( uL[ i ].w > .001 ) d = smin( d, length( p - uL[ i ].xyz ) - uL[ i ].w, uK );
     for ( int i = 0; i < ${ND}; i++ ) if ( uD[ i ].w > .001 ) {
       vec3 q = p - uD[ i ].xyz; float dd = length( q ) - uD[ i ].w;
@@ -382,46 +401,46 @@ ${CA_GLSL}
     }
     if ( uWRA > .01 ) d = smin( d, wRings( p ), .07 );   // the rings melt into the body where they pass through it
     if ( serpA() > .01 && dot( p, p ) < 2.2 ) d = smin( d, serpentD( p ), .06 );   // the serpent's pull: the mass rises after it, no seam
-    d += .016 * uWob * sin( p.x * 3.7 + uTime * .31 ) * sin( p.y * 4.1 - uTime * .27 ) * sin( p.z * 3.3 + uTime * .23 );   // slow surface wobble
+    d += .016 * uWob * sin( dot( p, vec3( 3.7, -4.1, 3.3 ) ) + uTime * .31 );
     // surface displacement, only evaluated near the surface and clamped, with the march step reduced to match (uDisp)
     if ( d < .45 ) {
       float disp = 0.;
       if ( uChaos > .01 ) {   // intensity: domain-warped turbulence, faster, finer and deeper the wilder the music gets
-        float tt = uTime * ( .4 + uChaos * 2.6 ) * uTurbSpeed;
+        float tt = uSurfacePhase.x;
         vec3 q = p * ( 2.2 + uChaos * 2.2 ) * uTurbDetail;
         q += uChaos * .75 * vec3( sin( q.y * 1.7 + tt ), sin( q.z * 1.3 - tt * .8 ), sin( q.x * 1.5 + tt * 1.1 ) );
-        float nz = sin( q.x + tt ) * sin( q.y * 1.1 - tt * .7 ) * sin( q.z * .9 + tt * .6 ) + .35 * sin( q.x * 1.9 - tt * 1.3 ) * sin( q.y * 1.7 + tt ) * sin( q.z * 2.1 + tt * .4 );
+        float nz = sin( q.x + tt ) * sin( q.y * 1.1 - tt * .7 ) * sin( q.z * .9 + tt * .6 );
         disp += nz * pow( min( uChaos, 1.6 ), 1.4 ) * .13 * smoothstep( .45, 0., d );
       }
-      if ( uSpikes > 0. ) {   // ferrofluid spikes, shimmering with the hi-hats
+      if ( uSpikes > 0. && d < .2 ) {   // (each layer below is skipped where its own fade is already 0) ferrofluid spikes, shimmering with the hi-hats
         vec3 n = normalize( p );
         float s = sin( n.x * uSpikeF + uTime * .4 ) * sin( n.y * uSpikeF * 1.07 ) * sin( n.z * uSpikeF * .93 - uTime * .3 );
         disp += pow( max( s, 0. ), uSpikeP ) * uSpikes * smoothstep( .2, 0., d );
       }
-      if ( uGrain > .01 ) {   // noisiness: sand-like micro grain, re-seeded fast
+      if ( uGrain > .01 && d < .12 ) {   // noisiness: sand-like micro grain, re-seeded fast
         vec3 g = p * ( 26. + 14. * uGrain ) + vec3( 0., uTime * .15, 0. );   // a fine sandy texture anchored to the metal, drifting slowly
         vec3 gi = floor( g ), gf = fract( g ); gf = gf * gf * ( 3. - 2. * gf );
         float sand = mix( mix( mix( hash3( gi ), hash3( gi + vec3( 1, 0, 0 ) ), gf.x ), mix( hash3( gi + vec3( 0, 1, 0 ) ), hash3( gi + vec3( 1, 1, 0 ) ), gf.x ), gf.y ),
                           mix( mix( hash3( gi + vec3( 0, 0, 1 ) ), hash3( gi + vec3( 1, 0, 1 ) ), gf.x ), mix( hash3( gi + vec3( 0, 1, 1 ) ), hash3( gi + vec3( 1, 1, 1 ) ), gf.x ), gf.y ), gf.z );
         disp += ( sand - .5 ) * .012 * min( uGrain, 1.3 ) * smoothstep( .12, 0., d );
       }
-      if ( uFrac > .01 ) {   // roughness: sharp ridged, stepped facets
+      if ( uFrac > .01 && d < .3 ) {   // roughness: sharp ridged, stepped facets
         vec3 q = p * 3.4 + vec3( 1.7, 4.3, 2.1 );
         float r1 = 1. - abs( sin( q.x + sin( q.y * 1.3 + uTime * .2 ) + sin( q.z * .9 ) ) ), r2 = 1. - abs( sin( q.y * 1.7 + q.z * .6 + sin( q.x * 1.1 ) ) );
         float rg = r1 * r2; rg *= rg;
         disp += ( floor( rg * 3. ) / 3. * .6 + rg * .4 ) * .05 * min( uFrac, 1.3 ) * smoothstep( .3, 0., d );
       }
-      if ( uIntr > .01 ) {   // intricacy: small secondary ripples
+      if ( uIntr > .01 && d < .2 ) {   // intricacy: small secondary ripples
         disp += uIntr * .011 * sin( p.x * 17. + uTime * 1.1 + sin( p.y * 9. ) ) * sin( p.y * 15. - uTime * .9 ) * sin( p.z * 13. + uTime * .7 ) * smoothstep( .2, 0., d );
       }
-      disp += shDisp( normalize( p ) ) * smoothstep( .3, 0., d );
+      if ( d < .3 ) disp += shDisp( normalize( p ) ) * smoothstep( .3, 0., d );
       if ( uHitA > .001 && d < .25 ) disp += hitWaves( normalize( p ) ).x * smoothstep( .25, 0., d );   // the drums' waves (eight hits per march step: skipped where their weight is 0)
-      if ( uCyA > .001 ) {   // cymatics: the leading planet's number as a sectoral standing wave of the whole body (Saturn 3 ... Moon 9), round a slowly turning axis
+      if ( uCyA > .001 && d < .3 ) {   // cymatics: the leading planet's number as a sectoral standing wave of the whole body (Saturn 3 ... Moon 9), round a slowly turning axis
         vec3 nn = normalize( p ), e1 = normalize( cross( uCyAx, vec3( .31, .17, .93 ) ) ), e2 = cross( uCyAx, e1 );
         float st = length( cross( nn, uCyAx ) ), phi = atan( dot( nn, e2 ), dot( nn, e1 ) );
         disp += uCyA * pow( st, uCyN * .5 ) * cos( uCyN * phi + uCyPh ) * smoothstep( .3, 0., d );
       }
-      if ( uRegA > .001 ) {   // the motor population's eight regions (being/kuramoto.mjs): each swells on its own pulse where it is out of step with the rest
+      if ( uRegA > .001 && d < .3 ) {   // the motor population's eight regions (being/kuramoto.mjs): each swells on its own pulse where it is out of step with the rest
         vec3 n = normalize( p ); float rs = 0., rw = 1e-3;
         for ( int g = 0; g < 8; g++ ) {
           vec3 rd = vec3( mod( float( g ), 2. ), mod( floor( float( g ) * .5 ), 2. ), floor( float( g ) * .25 ) ) * 2. - 1.;
@@ -429,20 +448,23 @@ ${CA_GLSL}
         }
         disp += uRegA * rs / rw * smoothstep( .3, 0., d );
       }
-      if ( uSongAmt > .01 ) { vec3 sn = normalize( p ); float hgt = textureLod( uSongTex, songUV( sn ), 0. ).a, gl = textureLod( uSongGlow, songUV( sn ), 0. ).r;
+      if ( uSongAmt > .01 && d < .25 ) { vec3 sn = normalize( p ); float hgt = textureLod( uSongTex, songUV( sn ), 0. ).a, gl = textureLod( uSongGlow, songUV( sn ), 0. ).r;
         disp += ( ( hgt - .45 ) * .09 + gl * .025 ) * uSongAmt * smoothstep( .25, 0., d ) * ( 1. - smoothstep( .85, .99, abs( sn.y ) ) ); }   // the remembered song raises and carves the metal
-      if ( uMorphA > .01 ) disp += ( textureLod( uMorph, normalize( p ), 1. ).r - .5 ) * 2. * uMorphD * uMorphA * smoothstep( .15, 0., d );   // the song's grown form (morph.mjs)
-      if ( uIllum > .01 ) disp -= jRelief( normalize( p ) ) * .004 * smoothstep( .15, 0., d );   // the journey's engraving, cut into the metal
-      if ( uSkinA > .01 ) { vec3 sn = normalize( p ); disp += ( skinHeight( uSkin, sn ) - .3 ) * .035 * uSkinA * smoothstep( .15, 0., d ) * ( 1. - smoothstep( .85, .99, abs( sn.y ) ) ); }   // fades at the poles, where the texture pinches   // the living skin raises the metal where it grows
-      if ( uCaA > .01 ) disp += ( caLook( normalize( p ) ).a - .35 ) * uCaD * uCaA * smoothstep( .15, 0., d );   // the automaton carves the metal: live cells raised, resting ones sunk
-      d -= clamp( disp, - .12, .12 ) * smoothstep( - .012, .012, shellTh( p ) );   // displacement never refills the holes where the metal has parted
+      if ( uMorphA > .01 && d < .15 ) disp += ( textureLod( uMorph, normalize( p ), 1. ).r - .5 ) * 2. * uMorphD * uMorphA * smoothstep( .15, 0., d );   // the song's grown form (morph.mjs)
+      if ( uIllum > .01 && d < .15 ) disp -= jRelief( normalize( p ) ) * .004 * smoothstep( .15, 0., d );   // the journey's engraving, cut into the metal
+      if ( uSkinA > .01 && d < .15 ) { vec3 sn = normalize( p ); disp += ( skinHeight( uSkin, sn ) - .3 ) * .035 * uSkinA * smoothstep( .15, 0., d ) * ( 1. - smoothstep( .85, .99, abs( sn.y ) ) ); }   // fades at the poles, where the texture pinches   // the living skin raises the metal where it grows
+      if ( uCaA > .01 && d < .15 ) disp += ( caLook( normalize( p ) ).a - .35 ) * uCaD * uCaA * smoothstep( .15, 0., d );   // the automaton carves the metal: live cells raised, resting ones sunk
+      d -= clamp( disp, mix( - .12, - .8 * clamp( thickness, 0., .15 ), uStudio ), .12 ) * smoothstep( mix( - .012, 0., uStudio ), mix( .012, .06, uStudio ), thickness );   // (in the light's room it never cuts deeper than the metal is thick and lies flat toward a rim: openings are clean, not torn)   // displacement never refills the holes where the metal has parted
     }
     if ( uRise > .001 ) d = riseBody( p, d );   // rising: the body gives way to a fractal or pure geometry
     return d;
   }
   vec3 normalAt( vec3 p ) {
-    vec2 k = vec2( 1., -1. ); float h = .0018;
-    return normalize( k.xyy * map( p + k.xyy * h ) + k.yyx * map( p + k.yyx * h ) + k.yxy * map( p + k.yxy * h ) + k.xxx * map( p + k.xxx * h ) );
+    vec2 k = vec2( 1., -1. ); float h = .0018 + .018 * uSmooth;   // soft music: the light sees a smoother metal
+   
+    vec3 n = vec3( 0. ); int four = min( 4, int( uRes.x ) );   // a loop the compiler cannot unroll: map() is long, and written out four times it doubled the time to link (6 s more on Intel Arc) for no speed
+    for ( int i = 0; i < four; i ++ ) { vec3 e = i == 0 ? k.xyy : i == 1 ? k.yyx : i == 2 ? k.yxy : k.xxx; n += e * map( p + e * h ); }
+    return normalize( n );
   }
   float calcAO( vec3 p, vec3 n ) {
     float d1 = shellTh( p + n * .055 );
@@ -453,6 +475,17 @@ ${CA_GLSL}
     for ( int i = 0; i < ${NOTES}; i++ ) { float k = exp( - max( length( p - uL[ i ].xyz ) - uL[ i ].w, 0. ) * 22. ) * step( .001, uL[ i ].w ); c += uNoteC[ i ] * k; w += k; }
     return vec4( c / w, w / ( w + .08 ) );
   }
+  // a room to reflect, which is most of what makes metal look like metal: a dark floor, a wall, one great soft lamp overhead and a cool
+  // one at the side. It only ever gets brighter toward the lamps, so a highlight is a filled shape and never an outline; the calmer the
+  // music, the softer their edges
+  vec3 studio( vec3 r ) {
+    float s = .07 + .2 * uSmooth, h = dot( r, normalize( vec3( - .3, .85, .35 ) ) );
+    vec3 c = mix( vec3( .012, .012, .02 ), vec3( .24, .24, .28 ), smoothstep( - .35, .6, h ) ) + vec3( .16, .13, .11 ) * smoothstep( - .55, - 1., h );
+    c += vec3( 1.5, 1.45, 1.38 ) * smoothstep( .66 - s, .66 + s, h ) * ( .7 + .5 * smoothstep( .66, 1., h ) );
+    c += vec3( .5, .62, .85 ) * smoothstep( .86 - s, .86 + s, dot( r, vec3( .8, - .1, .59 ) ) );
+    for ( int i = 0; i < 2; i ++ ) c += uBeamC[ i ] * smoothstep( .5, .97, dot( r, uBeamD[ i ] ) );   // the two brightest beams fall on it from where they shine
+    return c + uLight * .22 * smoothstep( - .5, 1., h );
+  }
   vec3 env( vec3 r, vec3 p ) {
     vec3 sky = mix( vec3( .018, .02, .038 ), vec3( .24, .24, .31 ), smoothstep( -.7, 1., r.y ) ) + uLight * .32 * smoothstep( -.2, 1., r.y );
     float cw = 1. - .58 * uCrisp;   // brighter sound: narrower, crisper highlights
@@ -462,6 +495,7 @@ ${CA_GLSL}
     sky += vec3( 1., .99, .96 ) * ( smoothstep( .08 * cw, 0., abs( r.y - .5 ) ) * ( .85 + .4 * uCrisp ) + ggxKey * .65 );
     sky += vec3( .82, .88, 1. ) * ( smoothstep( .05 * cw, 0., abs( r.x + .62 ) ) * smoothstep( -.2, .4, r.y ) * ( .5 + .3 * uCrisp ) + ggxRim * .5 );
     sky += uLight * smoothstep( .1, 0., abs( r.y + .35 ) ) * .38;
+    if ( uStudio > .001 ) sky = mix( sky, studio( r ), uStudio );
     vec3 toCore = normalize( - p );
     float k = max( dot( r, toCore ), 0. ), size = clamp( uCoreR * 1.6 / max( length( p ), .05 ), .05, .99 );
     return sky * uEnv + uLight * ( smoothstep( 1. - size * size * 1.6, 1., k ) * 5.2 + pow( k, 4. ) * .85 ) * uGlow;
@@ -483,7 +517,7 @@ ${CA_GLSL}
     vec3 i = floor( x ), f = fract( x ), b = step( .5, f ), res = vec3( 0. );
     for ( int k = 0; k < 8; k++ ) {
       vec3 o = vec3( float( k - ( k / 2 ) * 2 ), float( ( k / 2 ) - ( k / 4 ) * 2 ), float( k / 4 ) ) + b - 1., g = i + o;
-      if ( hash3( g + 5.1 ) < ${EXT.shader.bubbles || '.55'} ) continue;
+      if ( hash3( g + 5.1 ) < ${EXT.shader.bubbles || '.83'} ) continue;
       vec3 c = o + .2 + .6 * vec3( hash3( g ), hash3( g + 17.3 ), hash3( g + 41.9 ) ) - f;
       float rad = .1 + .3 * hash3( g + 9.7 ) * hash3( g + 3.3 ), d = length( c );
       if ( d > rad + .04 ) continue;
@@ -644,7 +678,7 @@ ${CA_GLSL}
       vec3 opal = film( ndv * 4. + field * 3. + t * .2 );
       col = tint * ( .28 + .65 * dif + .75 * core ) + mix( vec3( .92, .95, 1. ), opal, .35 ) * ( sword * ( 1.6 + 1.2 * uBeatPulse ) + vein * ( .5 + 1.1 * uAro ) ) + env( r, p ) * mix( vec3( .78, .79, .82 ), vec3( 1. ), fr ) * .95;
       a = clamp( .76 + .2 * abs( field ) + .2 * sword - .28 * pow( 1. - ndv, 1.8 ), .35, .98 );
-    } else if ( id == 20 ) {   // amber: a translucent amber-pearl shell round a deep maroon-violet water heart with caustics and bubbles
+    } else if ( id == 20 ) {   // amber: a translucent amber-pearl shell round a deep maroon-violet water heart with caustics
       vec3 rf = refract( rd, n, .74 ); float th = pThick( p, rf );
       vec3 wf = pFlow( q + rf * th * .4, t * .65 );
       vec3 amb = pHex( 255., 179., 25. ), mar = pHex( 122., 6., 28. ), rus = pHex( 168., 71., 30. ), dgrn = pHex( 46., 66., 51. ), vio = pHex( 92., 36., 158. ), silver = vec3( .9, .93, .98 );
@@ -652,8 +686,7 @@ ${CA_GLSL}
       vec3 cup = mix( mix( amb * 1.25, rus, smoothstep( .2, .9, mFbm( wf * 3. ) ) ), mix( mar * 1.35, mix( vio, dgrn, .35 ), mFbm( wf * 2.2 + 5. ) ), heart );
       float ca = sin( wf.x * 8. + t ) + sin( wf.y * 7. - t * .8 ) + sin( wf.z * 9. + t * .7 );
       float caus = pow( smoothstep( 1.1, 0., abs( ca ) ), 4. );
-      vec3 b1 = mBubbles( mBubbleFlow( q, t * .8 ) * 4.2, normalize( l - rd ) );
-      col = cup * ( .32 + .75 * exp( - th * .75 ) + .35 * dif ) + mix( amb, mar, .4 ) * caus * .65 + silver * ( b1.x * .55 + b1.z * 1.9 ) + env( r, p ) * mix( amb * .5 + silver * .4, vec3( 1. ), fr ) * 1.1;
+      col = cup * ( .32 + .75 * exp( - th * .75 ) + .35 * dif ) + mix( amb, mar, .4 ) * caus * .65 + env( r, p ) * mix( amb * .5 + silver * .4, vec3( 1. ), fr ) * 1.1;
       col += pHex( 138., 186., 211. ) * exp( - pow( ( ndv - .52 + .14 * mNoise( wf * 2. ) ) * 4.2, 2. ) ) * .35;
     } else if ( id == 21 ) {   // heliodor: boiling granulation and writhing currents in deep purple and scarlet-amber with a moving cat's-eye ray
       vec3 wf = pFlow( q, t * .85 );
@@ -696,9 +729,8 @@ ${CA_GLSL}
       vec3 gb = pHex( 0., 158., 142. ), brn = pHex( 94., 66., 47. ), dk = pHex( 18., 12., 10. ), liv = pHex( 50., 30., 70. ), mars = pHex( 190., 22., 28. );
       vec3 iri = mix( gb * 1.35, mix( liv * 1.8, film( ndv * 2.2 + flow * 1.6 + t * .08 ), .45 ), smoothstep( .2, .85, ( 1. - ndv ) + .35 * ( flow - .5 ) ) );
       float swim = pow( ridge, 10. ) * smoothstep( .35, .8, mFbm( wf * 2. - t * .4 ) );
-      vec3 b1 = mBubbles( mBubbleFlow( q, t * .7 ) * 4.4, normalize( l - rd ) );
       vec3 deep = mix( dk * .35, mix( brn * .55, liv * .75, flow ), exp( - th * 1.1 ) );
-      col = deep * ( .2 + .75 * dif ) + mix( gb, vec3( .7, 1., .92 ), .45 ) * ( swim * ( 1.3 + 1.2 * uAro ) + b1.x * .45 ) + mars * pow( ridge, 7. ) * ( .35 + 1.4 * uKick + .7 * uBeatPulse ) + env( r, p ) * mix( iri, vec3( 1. ), fr ) * 1.1;
+      col = deep * ( .2 + .75 * dif ) + mix( gb, vec3( .7, 1., .92 ), .45 ) * ( swim * ( 1.3 + 1.2 * uAro ) ) + mars * pow( ridge, 7. ) * ( .35 + 1.4 * uKick + .7 * uBeatPulse ) + env( r, p ) * mix( iri, vec3( 1. ), fr ) * 1.1;
     } else if ( id == 25 ) {   // lazuli: swirling lapis-blue water and molten gold fire fusing into emerald glass, a rainbow arc across it
       vec3 rf = refract( rd, n, .74 ); float th = pThick( p, rf );
       vec3 wf = pFlow( q, t * 1.05 );
@@ -742,9 +774,8 @@ ${CA_GLSL}
       vec3 tang = normalize( cross( n, normalize( vec3( .2, 1., -.15 ) + .4 * ( wf - q ) ) ) );
       float chat = exp( - pow( dot( normalize( l - rd ), tang ) * 5.8, 2. ) );
       float scarab = mCoreAlong( p, rf ) * exp( - th * .85 );
-      vec3 b1 = mBubbles( mBubbleFlow( q, t * .65 ) * 4., normalize( l - rd ) );
       vec3 ocean = mix( mix( crim * .85, pnk, smoothstep( .28, .78, tide ) ), mix( sea * .75, stn, veil ), .35 * ( 1. - exp( - th ) ) );
-      col = ocean * ( .22 + .7 * dif + .4 * exp( - th * .9 ) ) + mix( buff, pnk, .3 ) * chat * ( .95 + .8 * uGlow ) + gold * scarab * ( 1.1 + .8 * uBeatPulse ) + buff * ( b1.x * .45 + b1.z * 1.5 ) + env( r, p ) * mix( buff * .5 + crim * .3, vec3( 1. ), fr ) * .85;
+      col = ocean * ( .22 + .7 * dif + .4 * exp( - th * .9 ) ) + mix( buff, pnk, .3 ) * chat * ( .95 + .8 * uGlow ) + gold * scarab * ( 1.1 + .8 * uBeatPulse ) + env( r, p ) * mix( buff * .5 + crim * .3, vec3( 1. ), fr ) * .85;
     } else if ( id == 29 ) {   // diamond: pure white brilliance, a crystalline point at the core, white-gold flecks and a prism halo
       vec3 wf = pFlow( q, t * .7 );
       float core = mCoreAlong( p, refract( rd, n, .65 ) );
@@ -839,7 +870,7 @@ ${CA_GLSL}
     return vec4( col, a );
   }
   vec4 matShade( int id, vec3 p, vec3 n, vec3 rd, vec2 pat, vec4 moS, vec3 songC, vec3 songC0, vec3 f0m ) {
-#ifndef BODY_LITE   // the lite body (no stone, gem or proposed material shown) leaves propShade out: its size alone costs every pixel ~5x
+#ifndef BODY_LITE
     if ( ( uProp > .5 && id >= 6 ) || id >= 17 ) return propShade( id, p, n, rd );   // proposed elements and metals, the stones and the gems
 #endif
     vec3 v = - rd, r = reflect( rd, n ), sn = normalize( p );
@@ -863,6 +894,73 @@ ${CA_GLSL}
       float memM = max( pat.y, moS.g * min( uMorphA, 1. ) ), nucM = moS.b * min( uMorphA, 1. ), orgM = moS.a * min( uMorphA, 1. );
       col = uStainC * ( .4 + .6 * pat.x * ( 1. - memM ) ) + uStainM * memM * ( .7 + .8 * uGlow + .6 * uBeatPulse ) + uStainN * nucM * ( .6 + .7 * uGlow ) + uStainO * orgM * ( .8 + .9 * uGlow + .4 * uBeatPulse ) + env( r, p ) * fres * .18;
       float m = max( max( col.r, col.g ), col.b ) + 1e-4; col *= ( 1. - exp( - m * 1.3 ) ) / m;   // a soft knee that keeps the hue
+#ifdef BODY_LITE
+    } else {
+      // Object-space grain and directional sheen. No per-combination shader
+      // links, marching, or extra texture passes when the leading pair changes.
+      const vec3 palette[33] = vec3[33](${skyPalette});
+      vec3 tint = palette[clamp(id - 6, 0, 32)];
+      tint *= tint;
+      float edge = 1. - ndv;
+      float sun = clamp(.44 + dot(n, vec3(-.32,.49,.17)), .06, 1.);
+      float grain = mNoise(sn * 5. + pat.x * .6);
+      float beat = clamp(uKick + .6 * uBeatPulse, 0., 1.);
+      float shine = smoothstep(.64,.97, dot(r, vec3(-.36,.8,.47)));
+      float coat = .22;
+      if (id == 6) { // fire: a rising curtain of incandescent seams
+        float flame = .5 + .5 * sin(sn.y * 12. - 3. * uSurfacePhase.y + 8. * grain);
+        float heat = smoothstep(.23,.97, flame * .62 + edge * .42 + beat * .38);
+        col = mix(vec3(.29,.009,.002), vec3(2.3,.34,.018), heat) + vec3(1.5,1.3,.34) * heat * heat * heat;
+      } else if (id == 7) { // water: two travelling caustic fronts
+        float waves = sin(sn.x * 13. + grain * 4. + uTime) + sin(sn.y * 12. - uTime * .73 + sn.z * 5.);
+        float caustic = 1. - smoothstep(.01,.31,abs(waves));
+        col = mix(vec3(.002,.022,.19), vec3(.01,.63,.84), sun * .65 + edge * .33) + vec3(.25,.97,1.) * caustic * (.44 + beat);
+        coat = .62;
+      } else if (id == 8) { // air: translucent wind shear
+        float wisp = smoothstep(.38,.99, sin(sn.y * 21. + 5. * grain + sn.x * 4. + uTime));
+        col = vec3(.56,.81,1.) * (.32 + edge * edge + wisp * .62);
+        a = clamp(.18 + edge + wisp * .46, 0., 1.);
+      } else if (id == 9) { // earth: tilted sediment beds
+        float seam = fract(sn.y * 4. + sn.x + grain * .54);
+        col = mix(vec3(.14,.042,.009), vec3(.84,.42,.11), seam) * (.26 + sun) + vec3(.46,.31,.14) * step(.89,seam);
+        coat = .04;
+      } else if (id <= 16) {
+        float lat = sn.y + sn.x * .2;
+        if (id == 10) { // Saturn: lead and indigo rings
+          float rings = smoothstep(.03,.75, sin(lat * 77.)) * (1. - smoothstep(.12,.4,abs(lat)));
+          col = mix(tint * (.3 + sun), vec3(1.,.78,.52), rings);
+        } else if (id == 11) { // Jupiter: turbulent zonal belts
+          float belt = .5 + .5 * sin(22. * sn.y + 3. * grain + sin(sn.x * 4. + .3 * uTime));
+          col = mix(vec3(.51,.085,.034), vec3(1.29,.94,.68), belt) * (.43 + sun);
+        } else if (id == 12) { // Mars: red oxide on iron
+          col = mix(vec3(.14,.12,.15), tint * (1. + beat), smoothstep(.28,.65,grain)) * (.39 + sun);
+        } else if (id == 13) {
+          col = vec3(1.,.54,.04) * (.56 + grain + beat + 1.4 * edge) + tint * sun;
+        } else if (id == 14) {
+          col = mix(vec3(1.,.34,.16), vec3(.02,.51,.29), smoothstep(.46,.66,grain)) * (.31 + sun);
+        } else if (id == 15) {
+          col = env(r,p) * .72 + film(ndv * 1.7 + grain + uTime * .21) * edge * .45;
+          coat = .89;
+        } else {
+          col = mix(vec3(.054,.082,.17), vec3(.73,.84,1.), smoothstep(.23,.75,grain)) * (.29 + sun) + tint * edge;
+        }
+      } else {
+        // Each pitch/sector cuts the stone at a different angle. Gems use
+        // intersecting facets instead of the softer veins of their parents.
+        float cut = float(id - 17) * .523599;
+        vec2 plane = rot(cut) * sn.xy;
+        if (id < 29) {
+          float strata = .5 + .5 * sin(plane.y * 22. + 9. * grain + sn.z * 4.);
+          col = tint * (.28 + sun) * (.26 + strata) + mix(tint, vec3(1.), .37) * smoothstep(.94,.999,strata) * (.42 + beat);
+        } else {
+          vec2 facet = abs(fract(plane * 4. + vec2(sn.z, -sn.z)) - .5);
+          float glint = 1. - smoothstep(.0,.043,abs(facet.x - facet.y));
+          col = tint * (.22 + sun + step(facet.x, facet.y) * .55) + mix(tint, tint.brg, .48) * (glint * (1. + beat) + edge * edge);
+          coat = .81;
+        }
+      }
+      col += coat * (shine * shine * 1.6 + edge * edge * .34) * mix(tint,vec3(1.),.72);
+#else
     } else if ( id == 6 ) {   // fire: a crust of embers with flame rising through it, hottest at its edges and on the beat
       vec3 q = sn * 2.4; q.y -= uTime * .75;
       q += .7 * vec3( mNoise( q * 1.3 + uTime * .4 ), mNoise( q * 1.3 + 7.1 - uTime * .3 ), mNoise( q * 1.3 + 13.7 ) ) - .35;
@@ -934,6 +1032,7 @@ ${CA_GLSL}
       float rimC = smoothstep( .07, 0., abs( c.x - .33 ) ) * step( c.x, .45 ), floorC = smoothstep( .33, .2, c.x );
       col = env( rS, p ) * mix( f0, vec3( 1. ), fres ) * .8 * ( 1. - .4 * maria ) * ( 1. - .25 * floorC ) + vec3( .9 ) * rimC * .18 * ( .4 + uGlow );
       col += vec3( .55, .7, 1. ) * exp( - pow( ( ndv - .55 + .15 * sin( uTime * .3 ) ) * 4., 2. ) ) * ( .25 + .45 * uGlow );
+#endif
     }
     return vec4( col, a );
   }
@@ -951,20 +1050,30 @@ ${CA_GLSL}
     bool hit = false; float t = 0., rGlow = 0., rGlowT = 0.;
     float hB = bb * bb - dot( ro, ro ) + uBound * uBound;   // uBound (bodyBound() in the page): rays that miss it cannot hit, and none hits past its far side
     if ( hb > 0. && hB > 0. && uHide < .5 ) {   // beads: the liquid shell is gone, the core still shines
-      t = max( - bb - sqrt( hb ), 0. ); float tEnd = min( uRise > .2 ? - bb + sqrt( hb ) : min( - bb + sqrt( hb ), tCore ), - bb + sqrt( hB ) );   // risen, the form may pass through the core
+      // Bound both ends: no expensive surface samples in the empty approach to a small body.
+      float chord = sqrt( min( hb, hB ) );
+      t = max( - bb - chord, 0. );
+      float tEnd = uRise > .2 ? - bb + chord : min( - bb + chord, tCore );
       int nMax = 64 + int( 96. * uRise );
+      if ( uPreOn > .5 ) { float seek = texelFetch( uPre, ivec2( gl_FragCoord.xy / uPreOn ), 0 ).r; if ( seek < 0. ) nMax = 0; else t = max( t, seek ); }   // body-seek.mjs: nothing here, or the first place there could be
       for ( int i = 0; i < 160; i++ ) {
         if ( i >= nMax ) break;
-        float d = map( ro + rd * t );
+        float d = MARCH( ro + rd * t );
         if ( uEther > .01 ) { float g = exp( - max( d, 0. ) * 90. ); rGlow += g * .05; rGlowT += g * .05 * rTrap; }   // ether: light gathered where the ray grazes the form
         if ( d < .0016 ) { hit = true; break; }
         t += d * clamp( .8 - .36 * min( uChaos, 1.15 ) - uDisp * 3., .3, .8 ) * ( 1. - .2 * uRise );
         if ( t > tEnd ) break;
       }
     }
+    float wave = 0.;
+    if ( hit && uBWave.w > .001 ) {   // the metal dissolves where the bead wave passes, cluster by cluster, on the beads' own clock
+      vec3 wn = normalize( ro + rd * t ), wc = floor( wn * 3.4 + 9. );
+      float cl = fract( sin( ( wc.x * 7.1 + wc.y * 13.3 + wc.z * 29.7 ) * 12.9898 ) * 43758.5453 ), at = acos( clamp( dot( wn, uBWave.xyz ), - 1., 1. ) ) / 3.14159265 * .55 + cl * .22;
+      wave = smoothstep( at + .04, at + .26, uBWave.w ); if ( wave > .97 ) hit = false;
+    }
     if ( hit ) {
       vec3 p = ro + rd * t, n = normalAt( p ), v = - rd;
-      float hideK = 1. - smoothstep( 0., .5, uHide );
+      float hideK = ( 1. - smoothstep( 0., .5, uHide ) ) * ( 1. - wave );
       vec3 sn = normalize( p ); vec2 suv = songUV( sn );
       vec3 songC0 = vec3( .5 ), sg = vec3( 0. ); vec4 gn = vec4( .5 ); vec2 pat = vec2( .5, 0. );
       // the living skin's height (r) and growth edges (g): materials catch light on the forms it carves, nothing is painted on
@@ -1004,13 +1113,16 @@ ${CA_GLSL}
         }
       }
       float tau = mix( 1., .12, uMatMix ), w1 = sc1 > -1e8 ? exp( ( sc1 - sc0 ) / tau ) : 0.;
-      float wsum = 1e-4, bio = 0., matA = 0.;
+      // Ease the runner-up out before skipping its shader; avoid a colour step at the cutoff.
+      w1 *= smoothstep( .035, .14, w1 );
+      float wsum = 1e-4, bio = 0., matA = 0., skyWeight = 0.;
       col = vec3( 0. );
-      int nEval = min( w1 > .035 ? 2 : 1, int( uRes.x ) );   // uniform bound stops GLSL from unrolling 5x copies of matShade
+      int nEval = min( w1 > 0. ? 2 : 1, int( uRes.x ) );   // uniform bound stops GLSL from unrolling 5x copies of matShade
       for ( int s = 0; s < nEval; s++ ) {
         int id = s == 0 ? id0 : id1;
         float w = s == 0 ? 1. : w1;
         vec4 m = matShade( id, p, n, rd, pat, moS, songC, songC0, f0 );
+        if (id >= 6) skyWeight += w;
         col += m.rgb * w; matA += m.a * w; wsum += w; if ( id == 5 ) bio += w;
       }
       col /= wsum; matA /= wsum; bio /= wsum;
@@ -1034,6 +1146,11 @@ ${CA_GLSL}
         float sp = pow( max( dot( reflect( rd, fn ), normalize( vec3( -.55, .5, .67 ) ) ), 0. ), 260. ) * step( .5, hh ) * ( .5 + .5 * sin( uTime * 8. + hh * 60. ) );
         col += mix( vec3( 1., .97, .9 ), uLight, .2 ) * sp * uGlisten * 10.; matA = max( matA, min( 1., sp * uGlisten * 10. ) );
       }
+      // A soft upper key and a tinted grazing reflection give the changing materials one shared silhouette.
+      float key = clamp( .5 + dot( n, vec3( -.23, .38, .20 ) ), 0., 1. );
+      float edge = 1. - clamp( ndv, 0., 1. );
+      col *= mix( .82, 1.08, key );
+      col += mix( uMetal, uLight, .7 ) * matA * edge * edge * ( .08 + .25 * key + .09 * uBeatPulse );
       float geoAO = calcAO( p, n );
       col *= mix( 1., geoAO, .72 ) * mix( 1., morphAO, smoothstep( .3, 1., uMorphA ) );   // cavities between lobes/tendrils/drops and grown form self-shadow naturally
       if ( uMarb > .01 || uIllum > .01 ) {   // the journey on the body: ink as a coloured film on the metal (its reflections stay), then fine gilded engraving
@@ -1074,10 +1191,10 @@ ${CA_GLSL}
       if ( uRays > .01 ) col += uLight * uRays * .35 * thin;
       if ( uSkinA > .01 ) {   // living skin: the grown pattern darkens the metal, its edges glow with the core's light
         vec3 sn = normalize( p ), sk = skinSample( uSkin, sn ) * ( 1. - smoothstep( .85, .99, abs( sn.y ) ) );
-        col = mix( col, col * ( .5 + .5 * ( 1. - sk.r ) ), .5 * min( uSkinA, 1. ) * pk ) + uLight * sk.g * .55 * min( uSkinA, 1. ) * uGlow * pk;
+        col = mix( col, col * ( .5 + .5 * ( 1. - sk.r ) ), .5 * min( uSkinA, 1. ) * pk * ( 1. - .8 * uStudio ) ) + uLight * sk.g * .55 * min( uSkinA, 1. ) * uGlow * pk * ( 1. - .7 * uStudio );   // (in a room, a pattern shapes the metal and lets the reflections show it: it is not painted on)
       }
       if ( uCaA > .01 ) {   // the automaton: resting cells sink in shadow, live cells stain the metal in its palette leaning to the being's hue (a multiply: the material's reflections stay), its fronts catch the core's light
-        float k = min( uCaA, 1. ) * pk; vec3 pc = caS.rgb * caS.rgb; float pl = dot( pc, vec3( .3, .5, .2 ) );
+        float k = min( uCaA, 1. ) * pk * ( 1. - .8 * uStudio ); vec3 pc = caS.rgb * caS.rgb; float pl = dot( pc, vec3( .3, .5, .2 ) );
         vec3 stain = mix( pc, uCaHueC * ( .25 + 1.3 * pl ), uCaHue );
         col *= mix( 1., .45 + .55 * caS.a, .6 * k );
         col = mix( col, col * ( .35 + 1.9 * stain ), .75 * k * smoothstep( .05, .6, caS.a ) );
@@ -1092,6 +1209,21 @@ ${CA_GLSL}
         vec4 cv = textureLod( uCv, gl_FragCoord.xy / uRes, 0. ); float see = clamp( thin * 1.4 + sss * .8 + ( 1. - matA ) * .9 + .45 * pow( 1. - ndv, 2. ), 0., 1. );
         col += cv.rgb * min( uCvA, 1. ) * ( .3 + .7 * see ) * 1.6 * ( 1. + .6 * uImm ); matA = max( matA, cv.a * min( uCvA, 1. ) * see );
       }
+      // Long studio reflections follow the normal rather than the screen.
+      // Keep contrast even when several additive organs fire together.
+      float sweep = dot( r, vec3( -.36, .84, .4 ) ) + .17 * sn.x;
+      float stripe = abs( sweep - .52 );
+      float width = clamp( 6. / max( uRes.y * uScale, 1. ), .018, .07 );
+      float softbox = 1. - smoothstep( .035, .14 + width, stripe );
+      float filament = 1. - smoothstep( .006, width + .012, abs( stripe - .19 ) );
+      vec3 silk = film( .63 + .44 * edge + .13 * r.x + .07 * uPressure.y );
+      vec3 ink = mix( vec3( .012, .021, .108 ), .08 * uMetal, .25 );
+      vec3 lacquer = ink + col / ( 1. + .7 * max( col.r, max( col.g, col.b ) ) ) *
+                     ( .07 + .68 * key * key + .37 * silk * silk );
+      lacquer += silk * ( .08 + .64 * edge * edge ) * ( .55 + .65 * uFilm );
+      lacquer += mix( uLight, vec3( .86, .94, 1. ), .68 ) *
+                 ( softbox * softbox * 1.35 + filament * ( .24 + 1.1 * uPressure.w ) );
+      col = mix( col, lacquer, mix(.89,.18,skyWeight / wsum) * matA * ( 1. - uRise ) * ( 1. - .86 * uStudio ) );   // (with a whole room to reflect, only a breath of the lacquer: its stripes outline what they light)
       alpha = matA; col *= hideK; alpha *= hideK;
       if ( uEther > .01 ) {   // ether: the surface keeps only its silhouette and edges; the rest is light
         float rim = pow( 1. - ndv, 2.5 );
@@ -1101,7 +1233,22 @@ ${CA_GLSL}
     } else if ( tCore < 1e8 ) {
       vec3 p0 = ro + rd * tCore;
       float mu = max( dot( normalize( p0 ), - rd ), 0. );
-      vec3 lightCol = mix( uLight * 1.6, vec3( 1. ), pow( mu, 2. ) ) * ( .7 + uCoreI + uGlow + uKick * 2. ) * mix( 1., .45, uHide );
+      // Exposed core only. Two nested flows at different optical depths
+      // slide past each other; the live pulse heats the gas, not the clock.
+      float pulse = clamp( .72 * uKick + .65 * uBeatPulse, 0., 1. );
+      float power = max( 0., uCoreI + .6 * uGlow );
+      vec3 axis = p0 / max( .001, uCoreR );
+      axis.xy *= rot( uNucRot * .35 + .21 * uTime );
+      vec3 flow = axis * 3.7 + sin( axis.zxy * 3.1 + vec3( .72, -.51, .33 ) * uTime );
+      vec2 curl = sin( flow.xy + flow.z * .8 + sin( flow.yz + uTime * .53 ) );
+      float vein = 1. - smoothstep( .015, .24, abs( curl.x + .54 * curl.y ) );
+      float arc = 1. - smoothstep( .03, .31, abs( sin( flow.y * 1.5 - uTime * .8 + curl.x ) ) );
+      vec3 warm = mix( vec3( 1., .19, .045 ), uLight, .32 );
+      vec3 cool = mix( vec3( .12, .14, 1. ), vec3( .05, .92, 1. ), .5 + .5 * curl.y );
+      vec3 gas = mix( cool, warm, .25 + .52 * pulse );
+      vec3 lightCol = gas * ( .45 + .96 * mu + 1.4 * vein ) + cool * arc * .72;
+      lightCol += warm * ( .48 + pulse ) * pow( mu, 5. ) + cool * .88 * ( 1. - smoothstep( .05, .38, mu ) );
+      lightCol *= ( .48 + .74 * power / ( 1. + power ) ) * mix( 1., .6, uHide );
       col = lightCol; alpha = 1.;
       if ( uNuc > .01 ) {
         // nucleus space: the core sphere maps to |q| < 1.35, slowly turning with the felt pulse
@@ -1120,8 +1267,8 @@ ${CA_GLSL}
           vec3 nn = normalize( vec3( julia( lq + e.xyy, tr ) - julia( lq - e.xyy, tr ), julia( lq + e.yxy, tr ) - julia( lq - e.yxy, tr ), julia( lq + e.yyx, tr ) - julia( lq - e.yyx, tr ) ) );
           float rim = pow( 1. - max( dot( nn, - rd ), 0. ), 2. );
           vec3 body = mix( uTissueC, uLight, clamp( trap * .7, 0., 1. ) ) * ( .45 + .55 * max( dot( nn, normalize( vec3( .3, .8, .5 ) ) ), 0. ) );
-          col = mix( lightCol * .35, body * ( 1.3 + uCoreI ) + rim * uLight * 1.5, uNuc );
-        } else col = lightCol * mix( 1., .35, uNuc );   // the light dims around the nucleus so its form reads
+          col = lightCol * ( 1. - .38 * uNuc ) + uNuc * ( body * gas * .86 + rim * cool * 1.25 );
+        }
       }
     }
     if ( ! hit && uCvA > .01 ) {   // through a hole, between the beads: the inside itself, in front of the core's light
@@ -1133,21 +1280,30 @@ ${CA_GLSL}
     float halo = exp( - hx * hk ) * .9 + exp( - hx * 24. ) * 1.4;
     vec3 hcol = vec3( halo );
     if ( uSplit > .001 ) hcol = vec3( exp( - hx * hk * ( 1. - uSplit ) ) * .9 + exp( - hx * 24. * ( 1. - uSplit ) ) * 1.4, halo, exp( - hx * hk * ( 1. + uSplit ) ) * 1.9 + exp( - hx * 24. * ( 1. + uSplit ) ) * 1.4 );   // glitch: RGB split of the glow
-    col += uLight * htint * hcol * ( uGlow + uKick * 1.2 ) * ( hit ? .25 : mix( 1., .12, uHide ) ) * uHaloK;   // beads: no shell covers the halo, so it stays a soft inner glow behind the lights
+    float haloGain = hit ? .04 : mix( .025, mix( .72, .12, uHide ), smoothstep( 0., .12, hx ) );
+    col += uLight * htint * hcol * ( uGlow + uKick * 1.2 ) * haloGain * uHaloK;
     if ( uRays > .01 ) {   // the core speaks: faint streaks through the gaps
       vec2 rv = uv0; float ang = atan( rv.y, rv.x ), rl = length( rv );
       float st = pow( max( 0., sin( ang * 9. + uTime * .7 ) * sin( ang * 5. - uTime * .45 + 1. ) ), 3. );
-      col += uLight * st * uRays * exp( - rl * 3.2 ) * smoothstep( uCoreR * .8, uCoreR * 1.6, rl ) * ( hit ? .12 : .6 );
+      col += uLight * st * uRays * exp( - rl * 3.2 ) * smoothstep( uCoreR * .8, uCoreR * 1.6, rl ) * ( hit ? .06 * ( 1. - alpha ) : .6 );
     }
-    float rr = length( uv0 );
-    col += uLight * ( smoothstep( .014, 0., abs( rr - uRing ) ) * uRingA + smoothstep( .014, 0., abs( rr - uRing2 ) ) * uRing2A );   // the snare's shockwave (twice on a drop)
-    if ( uSparks > 0. ) {
-      vec2 g = uv0 * 34., id = floor( g ); float hsh = hash( id );
-      float tw = smoothstep( 1. - uMote, 1., hsh ) * smoothstep( .12, 0., length( fract( g ) - .5 ) ) * ( .3 + uHat * 1.6 ) * ( .5 + .5 * sin( uTime * 9. + hsh * 40. ) );
-      col += uLight * tw * uSparks * smoothstep( .5, .15, rr ) * 1.4;
+    if ( uRingA + uRing2A > .001 ) {
+      // Both snare waves travel in a tilted plane through the nucleus.
+      vec3 plane = normalize( vec3( .32 + uPressure.x, .82, 1. ) );
+      float rayT = dot( ro, plane ) / max( .001, dot( -rd, plane ) );
+      vec3 atRing = ro + rd * rayT;
+      float rr = length( atRing ) * 1.6 / ( 4.2 * uZoom );
+      float crest = ( 1. - smoothstep( .001, .012, abs( rr - uRing ) ) ) * uRingA
+                  + ( 1. - smoothstep( .001, .012, abs( rr - uRing2 ) ) ) * uRing2A;
+      float visible = smoothstep( -.04, .04, ( hit ? t : tCore ) - rayT );
+      float key = .6 + .4 * dot( normalize( atRing + 1e-5 ), vec3( -.6, .8, 0. ) );
+      col += mix( uMetal, uLight, key ) * crest * visible * ( .35 + key );
     }
     for ( int i = 0; i < 6; i++ ) if ( uGl[ i ].w > .003 ) {   // glints and stars: sunlight catching it, at its moments
-      vec2 dd = uvW - uGl[ i ].xy; float sz = uGl[ i ].z, I = uGl[ i ].w, ga = uGlR[ i ];
+      vec2 anchor = uGl[ i ].xy;
+      vec3 home = vec3( anchor, sqrt( max( 0., 1. - dot( anchor, anchor ) ) ) ) * uShellR;
+      vec2 dd = uv0 - vec2( dot( home, uu ), dot( home, vv ) ) * 1.6 * uScale / max( .05, dot( home - ro, ww ) );
+      float sz = uGl[ i ].z, I = uGl[ i ].w, ga = uGlR[ i ];
       vec2 e = vec2( cos( ga ), sin( ga ) ), q = vec2( dot( dd, e ), dot( dd, vec2( - e.y, e.x ) ) ), q2 = vec2( q.x + q.y, q.y - q.x ) * .7071;
       float rr0 = length( dd ) / sz;
       float core = exp( - rr0 * rr0 * 20. ) * 2.2 + exp( - rr0 * 4. ) * .3;
@@ -1167,8 +1323,8 @@ ${CA_GLSL}
           vec3 q = ro + rd * tt; float dd = shellTh( q );
           if ( dd > 0. && dd < R * .85 ) {
             vec3 dir = normalize( q ); float h = dd / ( R * ( .16 + .45 * uAro + .2 * uBeatPulse ) );
-            vec3 sw = dir; float ang = uTime * ( .5 + .6 * uAro ) + h * 1.4; sw.xz = mat2( cos( ang ), - sin( ang ), sin( ang ), cos( ang ) ) * sw.xz;
-            float n = mFbm( sw * 2.6 + q / R * .6 - dir * uTime * ( 1.2 + 1.6 * uAro ) );
+            vec3 sw = dir; float ang = uSurfacePhase.z + h * 1.4; sw.xz = mat2( cos( ang ), - sin( ang ), sin( ang ), cos( ang ) ) * sw.xz;
+            float n = mFbm( sw * 2.6 + q / R * .6 - vec3( 0., 2. * uSurfacePhase.y, 0. ) );
             float dens = smoothstep( .5 + .28 * h, .62 + .28 * h, n + .08 ) * exp( - h * 2. );
             float heat = ( .3 + .6 * uAro ) * exp( - h * 2.2 ) + .08 * uBeatPulse;
             vec3 c = mix( vec3( .55, .03, .12 ), vec3( .9, .2, .06 ), smoothstep( .15, .4, heat ) ); c = mix( c, vec3( 1., .45, .02 ), smoothstep( .4, .7, heat ) ); c = mix( c, vec3( 1., .82, .25 ), smoothstep( .7, .95, heat ) );
@@ -1196,10 +1352,12 @@ ${EXT.shader.screen}
       float band = smoothstep( .45, .55, fract( lr * 2. - uJFlow * .05 + lum ) );
       col = mix( col, mix( col, max( 1. - col, 0. ), .85 ), band * smoothstep( .8, 1., J ) * on );
     }
+    if ( uGrade.a > .001 && ( hit || tCore < 1e8 ) ) col = mix( col, dot( col, vec3( .2126, .7152, .0722 ) ) * uGrade.rgb, uGrade.a );   // how the music feels, in the metal's own colour
+    float solid = 0.; if ( hit && uExpo < .999 ) { solid = 1. - exp( - max( col.r, max( col.g, col.b ) ) * 1.22 ); col *= uExpo; }    // the eye adapting to a bright body (being/page/exposure.mjs): its relief and hue stay readable in the loudest light (solid: it stays as opaque as it was)
     vec3 mapped = 1. - exp( - col * 1.22 );
     float lum = dot( col, vec3( .2126, .7152, .0722 ) ), mLum = 1. - exp( - lum * 1.22 );
     col = mix( mapped, col * ( mLum / max( lum, 1e-4 ) ), .28 );
-    alpha = max( alpha, clamp( max( col.r, max( col.g, col.b ) ), 0., 1. ) ) * smoothstep( uMaskR, uMaskR * .8, length( uvW ) );   // its round window; full screen, it opens. Glows: alpha no higher than their colour, so over a light desktop they brighten, never grey it
+    alpha = max( max( alpha, solid ), clamp( max( col.r, max( col.g, col.b ) ), 0., 1. ) ) * smoothstep( uMaskR, uMaskR * .8, length( uvW ) );   // its round window; full screen, it opens. Glows: alpha no higher than their colour, so over a light desktop they brighten, never grey it
     col *= smoothstep( uMaskR, uMaskR * .8, length( uvW ) );   // (the black ground of full screen is made in the final pass, so the aura still shows round it)
     gl_FragColor = vec4( min( col, vec3( alpha ) ), alpha );
   }`;
@@ -1249,7 +1407,7 @@ export const AURA_FRAG = `precision highp float; varying vec2 vUv; uniform sampl
       gl_FragColor = vec4(max(prev - .002, 0.) + emit, 1.);
     }`;
 /* the final picture: the scene over its aura, the look (pixels, colour levels, dither) and the glitch artifacts */
-export const COMPOSITE_FRAG = `precision highp float; varying vec2 vUv; uniform sampler2D uFb, uScene; uniform float uFbAmt, uPix, uLev, uDith, uGS, uGA, uGT, uGTm, uRayA, uMaskR, uImm; uniform vec2 uRes, uRayC; uniform vec3 uRayT;
+export const COMPOSITE_FRAG = `precision highp float; varying vec2 vUv; uniform sampler2D uFb, uScene; uniform float uFbAmt, uPix, uLev, uDith, uGS, uGA, uGT, uGTm, uRayA, uMaskR, uImm, uBack; uniform vec2 uRes, uRayC; uniform vec3 uRayT;
     vec4 samp(vec2 uv) { vec4 sc = texture2D(uScene, uv); sc.a = clamp(sc.a, 0., 1.);   // additive layers (beads) can sum past 1
     vec3 fb = texture2D(uFb, uv).rgb * uFbAmt; return vec4(sc.rgb + fb * (1. - sc.a), max(sc.a, clamp(max(fb.r, max(fb.g, fb.b)), 0., 1.))); }   // the echoes are light: alpha no higher than their colour, so on the desktop they only brighten (1.5x laid a grey haze over light windows)
     float gh(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7)) + uGT * 17.13) * 43758.5453); }   // per-glitch-frame hash
@@ -1304,17 +1462,22 @@ export const COMPOSITE_FRAG = `precision highp float; varying vec2 vUv; uniform 
       if (uPix > 1.) uv = (cell + .5) * uPix / uRes;
       vec4 g = uGA > .001 ? glitch(uv) : samp(uv); vec3 col = g.rgb; float a = g.a;
       if (uRayA > .001) {   // the sun's materials: light shafts, its core's light scattered outward through the gaps in its own shape (the spikes and lobes cast the shadows between them)
-        vec2 dl = (uRayC - uv) / 40.; vec2 pp = uv + dl * fract(sin(dot(uv, vec2(12.9898, 78.233))) * 43758.5453); float dec = 1.; vec3 acc = vec3(0.);
-        for (int i = 0; i < 40; i++) { pp += dl; vec3 sc = texture2D(uScene, pp).rgb; acc += sc * max(dot(sc, vec3(.3, .59, .11)) - .4, 0.) * dec; dec *= .975; }
-        vec3 sh = acc / 40. * uRayA * uRayT * 7.;
+        // Keep the same radial falloff with fewer taps (0.975 ^ (40 / 16)).
+        const int taps = 16;
+        vec2 dl = (uRayC - uv) / float(taps); vec2 pp = uv + dl * fract(sin(dot(uv, vec2(12.9898, 78.233))) * 43758.5453); float dec = 1.; vec3 acc = vec3(0.);
+        for (int i = 0; i < taps; i++) { pp += dl; vec3 sc = texture2D(uScene, pp).rgb; acc += sc * max(dot(sc, vec3(.3, .59, .11)) - .4, 0.) * dec; dec *= .9387; }
+        vec3 sh = acc / float(taps) * uRayA * uRayT * 7.;
         sh *= smoothstep(uMaskR, uMaskR * .64, length((uv - .5) * vec2(uRes.x / uRes.y, 1.)));   // inside its round window (full screen, wider)
-        col += sh; a = max(a, clamp(dot(sh, vec3(.3, .59, .11)) * 1.6, 0., 1.));
+        // Scatter behind the body rather than painting white over its reflections.
+        sh *= (1. - .90 * a) / (1. + .65 * max(sh.r, max(sh.g, sh.b)));
+        col += sh * max(1. - col, 0.);
+        a += (1. - a) * min(1., max(sh.r, max(sh.g, sh.b)));
       }
       if (uLev > 1.) {                                                  // colour depth: uLev levels a channel, a 4x4 ordered dither between them
         vec2 q = mod(cell, 4.); float b = mod(q.x * 4. + q.y * 7. + floor(q.y * .5) * 3., 16.) / 16. - .5;   // a 16-step ordered pattern
         vec4 v = vec4(col, a) * (uLev - 1.) + b * uDith;
         gl_FragColor = floor(v + .5) / (uLev - 1.);
-      } else gl_FragColor = vec4(col, mix(a, 1., uImm));
+      } else gl_FragColor = vec4(col, mix(a, 1., uImm * uBack));   // full screen is on black: the light's canvas brings it when it is there (uBack 0)
     }`;
 /* a memory's picture: the song's procedural skin unrolled (same GLSL as the body) */
 export const UNWRAP_FRAG = `precision highp float; varying vec2 vUv; uniform sampler2D uSongTex, uSongGlow, uSongGene; uniform float uTime; uniform vec3 uDnaOff;

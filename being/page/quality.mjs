@@ -19,12 +19,14 @@
 export const LADDER = { kMin: .5, kDown: .1, kUp: .05, slowMs: 2000, warmS: 5, probeMs: 8000, probeMax: 64000, kMax: 2, kRich: .25, richBudget: .5, heavy: .8, heavyMs: 1000 };
 
 export function createGovernor() {
-  return { res: 1, auto: true, hz: 0, k: 1, cap: 0, bake: 2, slow: 0, fast: 0, last: 0, iv: 16.7, prev: 16.7, gpu: NaN, heavy: 0, wait: LADDER.probeMs, upAt: -1e9, steps: 0 };
+  return { res: 1, auto: true, hz: 0, k: 1, cap: 0, bake: 2, slow: 0, fast: 0, last: 0, iv: 16.7, prev: 16.7, gpu: NaN, heavy: 0, wait: LADDER.probeMs, upAt: -1e9, steps: 0,
+    span: 0, debt: 0, misses: 0 };
 }
 
 /** one frame: ft = ms since the last frame, cpu = ms the page's own work took last frame, now = ms, t = the page's clock (s).
  *  Returns 'res' when the resolution changed (the caller resizes), 'step' for another rung, or ''. */
 export function governorStep(Q, ft, cpu, now, t) {
+  if (!Q.auto || ft >= 1000 || t < LADDER.warmS) Q.span = Q.debt = Q.misses = 0;
   if (!Q.auto) {   // sharp / light: the slider's resolution, everything else as designed
     const changed = Q.k !== Q.res; Q.k = Q.res; Q.cap = 0; Q.bake = 2; Q.slow = Q.fast = 0;
     return changed ? 'res' : '';
@@ -41,6 +43,18 @@ export function governorStep(Q, ft, cpu, now, t) {
   const late = ft > Math.max(Q.iv * 1.45, 12) && !cpuBound, onTime = ft < Q.iv * 1.25;
   if (late) { Q.slow += ft; Q.fast = Math.max(0, Q.fast - 1000); }
   else { Q.slow = Math.max(0, Q.slow - ft); if (onTime) Q.fast += ft; }
+  // Isolated misses interleaved with good frames never build up slow.
+  // Count only GPU-heavy misses and let short catch-up frames repay them.
+  // Cluster pressure alone can trim one resolution rung, never spiral down.
+  Q.span += ft;
+  const miss = late && Q.gpu > Q.iv * LADDER.heavy;
+  if (miss) Q.misses++;
+  // Include ordinary jitter in both directions, but one long stall must
+  // not dominate an otherwise healthy window.
+  Q.debt += Math.min(ft - Q.iv, cpuBound ? 0 : 2 * Q.iv);
+  const clustered = Q.span >= LADDER.slowMs && Q.misses >= 6 && Q.debt > .045 * Q.span &&
+    Q.k > .9 && Q.k <= 1 && Q.bake >= 2 && !Q.cap;
+  if (Q.span >= LADDER.slowMs || Q.slow > LADDER.slowMs) Q.span = Q.debt = Q.misses = 0;
   // the rich rungs: given back at once when frames run late or the GPU time passes the whole interval (a costly material just
   // arrived: it would stutter for the second lateness takes to add up), a step at a time when the GPU nears the interval
   if (Q.k > 1 || Q.bake < 2) {
@@ -52,12 +66,13 @@ export function governorStep(Q, ft, cpu, now, t) {
       Q.bake = 2; return 'step';
     }
   }
-  if (Q.slow > LADDER.slowMs) {
+  if (Q.slow > LADDER.slowMs || clustered) {
+    const floor = Q.slow > LADDER.slowMs ? LADDER.kMin : 1 - LADDER.kDown;
     Q.slow = 0; Q.fast = 0;
     if (now - Q.upAt < 6000) Q.wait = Math.min(LADDER.probeMax, Q.wait * 2);   // the last climb did not hold
     if (!Q.cap && Q.iv < 12) { Q.cap = 1; Q.steps++; return 'step'; }
     if (Q.bake < 3) { Q.bake = 3; Q.steps++; return 'step'; }
-    if (Q.k > LADDER.kMin) { Q.k = Math.max(LADDER.kMin, +(Q.k - LADDER.kDown).toFixed(3)); Q.steps++; return 'res'; }
+    if (Q.k > floor) { Q.k = Math.max(floor, +(Q.k - LADDER.kDown).toFixed(3)); Q.steps++; return 'res'; }
     return '';
   }
   if (Q.fast > Q.wait) {

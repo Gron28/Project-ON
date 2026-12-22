@@ -3,6 +3,11 @@
 // the final else). A program carrying all 33 makes every pixel several times slower, taken or not. The body only ever shades
 // the four shown slots, so a program with just their cases draws the same picture: specialise(src, ids) keeps those.
 const FN = 'vec4 propShade(', HEAD = /\n    if \( id == \d+ \) \{/g, TAIL = "\n    // the light's four casts";
+
+// Intel Arc 140V can stall the whole GPU process during a cold link even
+// if the driver advertises the parallel compilation extension.
+export const compactOnly = (gpu, parallel, stalled) =>
+  !!stalled || !parallel || /Intel.*Arc.*140V/i.test(gpu);
 const MARK = /\n    (?:if|\} else if) \( id == (\d+) \) \{|\n    \} else \{/g;
 
 /** the cases of propShade's chain: Map id -> body text (between its braces); null if the chain is not found */
