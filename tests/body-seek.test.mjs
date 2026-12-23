@@ -5,7 +5,7 @@ const src = bodyFragment({ EXT: { shader: { decl: '', screen: '', bubbles: '' } 
 test('the search pass keeps every part of the body and drops its surface layers', () => {
   const s = seekFragment(src), map = s.slice(s.indexOf('float map( vec3 p )'), s.indexOf('vec3 normalAt'));
   for (const part of ['shellTh( p )', 'uL[ i ]', 'uD[ i ]', 'uS[ i ]', 'uT[', 'wRings( p )', 'serpentD( p )', 'uWob']) assert.ok(map.includes(part), part);
-  for (const layer of ['hitWaves', 'skinHeight', 'uMorph,', 'riseBody', 'uTB[ i ].xyz']) assert.ok(!map.includes(layer), layer);
+  for (const layer of ['hitWaves', 'skinHeight', 'morphRelief(', 'riseBody', 'uTB[ i ].xyz']) assert.ok(!map.includes(layer), layer);
   assert.equal(s.split('void main()').length, 2);
 });
 test('the body reads the search pass at its own tile size, and both keep the same clearance', () => {

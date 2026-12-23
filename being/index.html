@@ -686,14 +686,14 @@ function choAnticip() {
   for (const d of CHO.knownDrops) { const u = d - ts; if (u > 0 && u < 4) a = Math.max(a, 1 - sm(.3, 4, u)); }
   return a;
 }
-/* light round the body and every effect softly at once (being/page/around.mjs): off by default, not even loaded until switched on */
+/* light round the body and every effect softly at once (being/page/around.mjs): on unless switched off (off in the smoke tests) */
 const AROUND = { on: false, it: null };
 function setAround(v, keep = true) {
   AROUND.on = !!v; if (keep) try { localStorage.setItem('on-around', AROUND.on ? '1' : '0'); } catch {}
   if (AROUND.on && !AROUND.it) AROUND.it = import('./page/around.mjs').then((m) => m.createAround({ calm: () => CALM })).catch((e) => { console.error('around:', e.message); AROUND.it = null; return null; });
   AROUND.it?.then((a) => a?.set(AROUND.on));
 }
-setTimeout(() => { try { if (localStorage.getItem('on-around') === '1') setAround(true, false); } catch {} });
+setTimeout(() => { try { if (!TEST && localStorage.getItem('on-around') !== '0') setAround(true, false); } catch {} });
 function setMirror(v) { MIRROR.on = !!v; try { localStorage.setItem('on-mirror', MIRROR.on ? '1' : '0'); } catch {} }
 function setMirrorGain(v) { if (!Number.isFinite(+v)) return; MIRROR.gain = THREE.MathUtils.clamp(+v, .5, 3); try { localStorage.setItem('on-mirror-gain', String(MIRROR.gain)); } catch {} }
 function clockStep(dt) {   // the beat the mind follows: at the analysed time, on the organ's own clock
@@ -1073,7 +1073,8 @@ function orgSnap() {   // the dashboard's drive meter
 }
 window.__orgDrive = () => ({ on: ORGD.on, s: ORGD.s, k: +ORGD.k.toFixed(3), A: ORGD.A, R: ORGD.R, ageMs: ORGD.d ? Math.round(performance.now() - ORGD.at) : null, received: ORGD.n, rate: ORGD.rate, last: ORGD.d, lo: ORGD.lo, hi: ORGD.hi,
   mapped: { ...ORGD.v, reg: Array.from(ORGD.v.reg), modes: Array.from(ORGD.v.modes), pos: Array.from(ORGD.v.pos), omega: Array.from(ORGD.v.omega), D: ORGD.D, colour: '#' + ORGD.col.getHexString(), colW: ORGD.colW, metalW: ORGD.metalW, glow: ORGD.glow } });   // lab
-pet.onRetro?.(v => { RETRO.pix = Math.min(24, Math.max(1, +v?.pix || 1)); RETRO.lev = +v?.lev >= 2 ? Math.min(64, +v.lev) : 0; RETRO.dith = Math.min(1, Math.max(0, +v?.dith || 0)); retroApply(); });
+pet.onRetro?.(v => { RETRO.pix = Math.min(24, Math.max(1, +v?.pix || 1)); RETRO.lev = +v?.lev >= 2 && +v.lev < 32 ? +v.lev : 0;   // (the top of its slider is full colour)
+  RETRO.dith = Math.min(1, Math.max(0, +v?.dith || 0)); retroApply(); });
 pet.onQuality?.(v => { QUAL.res = Math.min(1, Math.max(.4, +v?.res || 1)); QUAL.auto = v?.auto !== false; QUAL.hz = +v?.hz || 0; if (QUAL.res < 1) QUAL.k = Math.min(QUAL.k, QUAL.res); QUAL.slow = QUAL.fast = 0; resize(); });
 const HATCH = { t: -1, swapped: false, A: 1.4, B: 2.8 };
 let LAST_TRACK = null;

@@ -376,6 +376,7 @@ ${CA_GLSL}
   uniform float uExpo, uSmooth, uStudio; uniform vec3 uBeamD[ 2 ], uBeamC[ 2 ]; uniform vec4 uGrade;   // (uSmooth, uStudio, uGrade: orchestra.mjs, 0 without it)
   uniform vec4 uBWave;   // the bead wave: where it started, and how far it has come (beads.mjs uBOrigin, uBA)
   uniform vec4 uPressure; uniform highp sampler2D uPre; uniform float uPreOn;
+  float morphRelief( vec3 n ) { return ( .8 * textureLod( uMorph, n, 3.6 ).r + .2 * textureLod( uMorph, n, 2.2 ).r - .5 ) * 1.5; }   // its broad forms: cut at full detail the fine lines broke every reflection (crumpled foil)
   float map( vec3 p ) {
     p.x /= 1. + uWide;
     float pr = uProp > .5 ? propShape( p ) : 0.;   // lab: the proposed materials move the shell itself outward from the nucleus
@@ -414,14 +415,14 @@ ${CA_GLSL}
       }
       if ( uSpikes > 0. && d < .2 ) {   // (each layer below is skipped where its own fade is already 0) ferrofluid spikes, shimmering with the hi-hats
         vec3 n = normalize( p );
-        float s = sin( n.x * uSpikeF + uTime * .4 ) * sin( n.y * uSpikeF * 1.07 ) * sin( n.z * uSpikeF * .93 - uTime * .3 );
+        vec3 qa = uSpikeF * ( n.xyz * .85065 + n.yzx * .52573 ), qb = uSpikeF * ( n.xyz * .85065 - n.yzx * .52573 );   // six waves along an icosahedron's axes: quills scattered evenly, never in rows
+        float s = min( 1., ( dot( cos( qa + vec3( uTime * .4, 1.7, -uTime * .3 ) ), vec3( 1. ) ) + dot( cos( qb + vec3( 4.1, uTime * .3, 2.6 ) ), vec3( 1. ) ) ) * .24 );
         disp += pow( max( s, 0. ), uSpikeP ) * uSpikes * smoothstep( .2, 0., d );
       }
       if ( uGrain > .01 && d < .12 ) {   // noisiness: sand-like micro grain, re-seeded fast
-        vec3 g = p * ( 26. + 14. * uGrain ) + vec3( 0., uTime * .15, 0. );   // a fine sandy texture anchored to the metal, drifting slowly
-        vec3 gi = floor( g ), gf = fract( g ); gf = gf * gf * ( 3. - 2. * gf );
-        float sand = mix( mix( mix( hash3( gi ), hash3( gi + vec3( 1, 0, 0 ) ), gf.x ), mix( hash3( gi + vec3( 0, 1, 0 ) ), hash3( gi + vec3( 1, 1, 0 ) ), gf.x ), gf.y ),
-                          mix( mix( hash3( gi + vec3( 0, 0, 1 ) ), hash3( gi + vec3( 1, 0, 1 ) ), gf.x ), mix( hash3( gi + vec3( 0, 1, 1 ) ), hash3( gi + vec3( 1, 1, 1 ) ), gf.x ), gf.y ), gf.z );
+        vec3 g = mat3( .36, .48, -.8, -.8, .6, 0., .48, .64, .6 ) * p * ( 15. + 7. * uGrain ) + vec3( 0., uTime * .15, 0. );   // hammered metal, anchored to the body: bent waves on tilted axes, so no square cells show
+        g += 1.2 * sin( g.zxy * .71 + 1.3 ); g += .6 * sin( g.yzx * 1.63 );
+        float sand = .5 + dot( sin( g ), cos( g.yzx * 1.27 ) ) * .28;
         disp += ( sand - .5 ) * .012 * min( uGrain, 1.3 ) * smoothstep( .12, 0., d );
       }
       if ( uFrac > .01 && d < .3 ) {   // roughness: sharp ridged, stepped facets
@@ -450,10 +451,10 @@ ${CA_GLSL}
       }
       if ( uSongAmt > .01 && d < .25 ) { vec3 sn = normalize( p ); float hgt = textureLod( uSongTex, songUV( sn ), 0. ).a, gl = textureLod( uSongGlow, songUV( sn ), 0. ).r;
         disp += ( ( hgt - .45 ) * .09 + gl * .025 ) * uSongAmt * smoothstep( .25, 0., d ) * ( 1. - smoothstep( .85, .99, abs( sn.y ) ) ); }   // the remembered song raises and carves the metal
-      if ( uMorphA > .01 && d < .15 ) disp += ( textureLod( uMorph, normalize( p ), 1. ).r - .5 ) * 2. * uMorphD * uMorphA * smoothstep( .15, 0., d );   // the song's grown form (morph.mjs)
+      if ( uMorphA > .01 && d < .15 ) disp += morphRelief( normalize( p ) ) * uMorphD * uMorphA * smoothstep( .15, 0., d );   // the song's grown form (morph.mjs)
       if ( uIllum > .01 && d < .15 ) disp -= jRelief( normalize( p ) ) * .004 * smoothstep( .15, 0., d );   // the journey's engraving, cut into the metal
       if ( uSkinA > .01 && d < .15 ) { vec3 sn = normalize( p ); disp += ( skinHeight( uSkin, sn ) - .3 ) * .035 * uSkinA * smoothstep( .15, 0., d ) * ( 1. - smoothstep( .85, .99, abs( sn.y ) ) ); }   // fades at the poles, where the texture pinches   // the living skin raises the metal where it grows
-      if ( uCaA > .01 && d < .15 ) disp += ( caLook( normalize( p ) ).a - .35 ) * uCaD * uCaA * smoothstep( .15, 0., d );   // the automaton carves the metal: live cells raised, resting ones sunk
+      if ( uCaA > .01 && d < .15 ) disp += ( caSoft( normalize( p ) ).a - .35 ) * .45 * uCaD * uCaA * smoothstep( .15, 0., d );   // the automaton carves the metal: live cells raised, resting ones sunk
       d -= clamp( disp, mix( - .12, - .8 * clamp( thickness, 0., .15 ), uStudio ), .12 ) * smoothstep( mix( - .012, 0., uStudio ), mix( .012, .06, uStudio ), thickness );   // (in the light's room it never cuts deeper than the metal is thick and lies flat toward a rim: openings are clean, not torn)   // displacement never refills the holes where the metal has parted
     }
     if ( uRise > .001 ) d = riseBody( p, d );   // rising: the body gives way to a fractal or pure geometry
@@ -1081,7 +1082,7 @@ ${CA_GLSL}
       vec4 caS = vec4( 0. ); float caE = 0.;
       if ( uCaA > .01 ) {   // the automaton's height and its fronts (the height's slope) become the pattern the materials shade
         vec3 e1 = normalize( cross( abs( sn.y ) < .95 ? vec3( 0., 1., 0. ) : vec3( 1., 0., 0. ), sn ) ), e2 = cross( sn, e1 ); float ce = 1.6 / uCaN;
-        caS = caLook( sn ); caE = clamp( length( vec2( caLook( normalize( sn + e1 * ce ) ).a - caLook( normalize( sn - e1 * ce ) ).a, caLook( normalize( sn + e2 * ce ) ).a - caLook( normalize( sn - e2 * ce ) ).a ) ) * 1.6, 0., 1. );
+        caS = caSoft( sn ); caE = clamp( length( vec2( caSoft( normalize( sn + e1 * ce ) ).a - caSoft( normalize( sn - e1 * ce ) ).a, caSoft( normalize( sn + e2 * ce ) ).a - caSoft( normalize( sn - e2 * ce ) ).a ) ) * 1.6, 0., 1. );
         pat = mix( pat, vec2( caS.a, caE ), clamp( uCaA, 0., 1. ) * .85 );
       }
       float morphAO = 1.; vec4 moS = vec4( .5, 0., 0., .5 );

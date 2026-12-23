@@ -2,7 +2,8 @@
 //   npx electron scratch/around-layers.cjs                     listens to what plays, in a window, on its own profile
 //   WAV=<48k mono 16-bit wav> SHOTS=8,25 OUT=<dir> npx electron scratch/around-layers.cjs    off screen: feeds the wav, saves shots
 const { app, BrowserWindow, ipcMain } = require('electron'); const path = require('node:path'), fs = require('node:fs'), os = require('node:os');
-const ROOT = path.join(__dirname, '..'), LAYERS = process.env.PLAIN ? 'Promise.resolve()' : "import(new URL('page/around.mjs', location.href)).then((m) => { m.createAround({ ui: true }); })";   // PLAIN=1: the page as it is
+const ROOT = path.join(__dirname, '..'), LAYERS = process.env.PLAIN ? 'Promise.resolve()' : process.env.WAV ? "localStorage.getItem('on-around') === '0' ? (localStorage.removeItem('on-around'), import(new URL('page/around.mjs', location.href)).then((m) => { m.createAround(); })) : new Promise((r) => { const t = setInterval(() => window.__around && (clearInterval(t), r()), 50); })"   // the page has its own light on by default: wait for it
+  : "localStorage.getItem('on-around') !== '0' ? (localStorage.setItem('on-around', '0'), location.reload()) : import(new URL('page/around.mjs', location.href)).then((m) => { m.createAround({ ui: true }); })";   // PLAIN=1: the page as it is
 const SIZE = +process.env.SIZE || 640;
 if (process.env.VSYNC !== '1') app.commandLine.appendSwitch('disable-gpu-vsync');   // on this Intel OpenGL driver the wait for the screen blocks the whole GPU process: even an empty page fell to ~26 ms a frame, 16.4 without it
 const real = path.join(app.getPath('appData'), 'on-being', 'being-settings.json'), study = path.join(process.env.WAV ? os.tmpdir() : app.getPath('appData'), 'on-being-around');

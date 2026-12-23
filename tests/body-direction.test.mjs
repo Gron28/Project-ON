@@ -3,7 +3,7 @@ import test from 'node:test'; import assert from 'node:assert/strict';
 import { bodyFragment } from '../being/page/shaders.mjs'; import { directionLayers, withDirection, directionFragment, faceSize } from '../being/page/body-direction.mjs';
 const src = bodyFragment({ EXT: { shader: { decl: '', screen: '', bubbles: '' } }, NOTES: 12, ND: 14, NT: 4, NS: 5, TP: 11 });
 const fn = (name) => src.slice(src.indexOf('float ' + name + '( vec3 p ) {'), src.indexOf(name === 'map' ? 'uniform highp samplerCube uDir' : '#ifdef DIR_CUBE'));
-const LAYERS = ['shDisp(', 'hitWaves(', 'uCyA *', 'uRegP[', 'uMorph,', 'jRelief(', 'skinHeight(', 'caLook('];
+const LAYERS = ['shDisp(', 'hitWaves(', 'uCyA *', 'uRegP[', 'morphRelief(', 'jRelief(', 'skinHeight(', 'caSoft('];
 test('mapD() is map() with every direction layer read from the cube, and nothing else changed', () => {
   const a = fn('map'), b = fn('mapD'); for (const l of LAYERS) { assert.ok(a.includes(l), l); assert.ok(!b.includes(l), l); }
   const { block, song } = directionLayers(a), i = a.indexOf(block), j = b.indexOf(song);
