@@ -821,11 +821,10 @@ ${CA_GLSL}
       vec3 wf = pFlow( q, t * .65 );
       vec2 uv6 = n.xy + .12 * ( wf.xy - q.xy ); float ang6 = atan( uv6.y, uv6.x ), rad6 = length( uv6 );
       float star6 = pow( abs( cos( ang6 * 3. + t * .18 ) ), 10. ) * exp( - rad6 * 2.2 ) * smoothstep( .15, .88, ndv );
-      float grid6 = max( exp( - pow( sin( wf.x * 18.85 ) * 5.5, 2. ) ), exp( - pow( sin( wf.y * 18.85 ) * 5.5, 2. ) ) ) * smoothstep( .35, .85, mFbm( wf * 2.5 ) );
       vec3 rse = pHex( 255., 141., 161. ), gld = pHex( 255., 215., 0. ), sal = pHex( 250., 114., 82. ), amb = pHex( 245., 166., 35. );
       float core = mCoreAlong( p, rf );
       vec3 body = mix( mix( rse, sal, mFbm( wf * 2.2 ) ), amb, .4 + .4 * core );
-      col = body * ( .28 + .72 * dif + .85 * exp( - th * .9 ) ) + gld * ( ( star6 + core * .85 ) * ( 1.35 + .95 * uGlow + .8 * uBeatPulse ) + grid6 * .45 ) + env( r, p ) * mix( gld * .7 + rse * .3, vec3( 1. ), fr );
+      col = body * ( .28 + .72 * dif + .85 * exp( - th * .9 ) ) + gld * ( ( star6 + core * .85 ) * ( 1.35 + .95 * uGlow + .8 * uBeatPulse ) ) + env( r, p ) * mix( gld * .7 + rse * .3, vec3( 1. ), fr );
       a = clamp( .82 + .15 * star6 - .2 * pow( 1. - ndv, 1.7 ), .45, .98 );
     } else if ( id == 35 ) {   // emerald amber: living amber, emerald and yellow-green prism glass with olive and gold flecks
       vec3 rf = refract( rd, n, .74 ); float th = pThick( p, rf );
@@ -954,9 +953,12 @@ ${CA_GLSL}
           float strata = .5 + .5 * sin(plane.y * 22. + 9. * grain + sn.z * 4.);
           col = tint * (.28 + sun) * (.26 + strata) + mix(tint, vec3(1.), .37) * smoothstep(.94,.999,strata) * (.42 + beat);
         } else {
-          vec2 facet = abs(fract(plane * 4. + vec2(sn.z, -sn.z)) - .5);
-          float glint = 1. - smoothstep(.0,.043,abs(facet.x - facet.y));
-          col = tint * (.22 + sun + step(facet.x, facet.y) * .55) + mix(tint, tint.brg, .48) * (glint * (1. + beat) + edge * edge);
+          vec3 inr = refract(rd, n, .66);   // a clear stone: light goes in, bends, and comes back coloured
+          vec3 w = sn * 2.1 + inr * 1.3 + float(id) * 1.7; w += .9 * sin(w.yzx * 1.3 + vec3(plane, uTime * .06)); w += .5 * sin(w.zxy * 1.9);
+          float veil = .5 + .25 * (sin(w.x + w.y) + cos(w.z * 1.2 - w.x));   // veils at a depth, all curves: they slide as it turns
+          vec3 past = cross(p, inr); float heart = exp(-dot(past, past) * 26.);   // how near the bent ray passes the nucleus
+          col = tint * mix(.16, 1.1, veil) * (.34 + sun) + tint * (.35 + .35 * inr.y) * .8 + mix(tint, uLight, .4) * heart * (.55 + .5 * uGlow + .6 * beat);
+          col += film(ndv * 1.2 + veil * .7) * edge * edge * .55;
           coat = .81;
         }
       }
@@ -1048,22 +1050,26 @@ ${CA_GLSL}
     float tCore = hc > 0. ? - bc - sqrt( hc ) : 1e9, dCore = length( ro + rd * max( - bc, 0. ) );
     vec3 col = vec3( 0. ); float alpha = 0.;
     float bb = dot( ro, rd ), hb = bb * bb - dot( ro, ro ) + 1.45 * 1.45;
-    bool hit = false; float t = 0., rGlow = 0., rGlowT = 0.;
+    bool hit = false; float t = 0., rGlow = 0., rGlowT = 0., cover = 1., rim = 0.;
     float hB = bb * bb - dot( ro, ro ) + uBound * uBound;   // uBound (bodyBound() in the page): rays that miss it cannot hit, and none hits past its far side
     if ( hb > 0. && hB > 0. && uHide < .5 ) {   // beads: the liquid shell is gone, the core still shines
       // Bound both ends: no expensive surface samples in the empty approach to a small body.
       float chord = sqrt( min( hb, hB ) );
       t = max( - bb - chord, 0. );
       float tEnd = uRise > .2 ? - bb + chord : min( - bb + chord, tCore );
-      int nMax = 64 + int( 96. * uRise );
+      int nMax = 90 + int( 70. * uRise ); float pix = 1. / ( uRes.y * uScale * 1.6 ), nearD = 1e3, nearT = 0.;   // pix: a pixel's width at distance 1
       if ( uPreOn > .5 ) { float seek = texelFetch( uPre, ivec2( gl_FragCoord.xy / uPreOn ), 0 ).r; if ( seek < 0. ) nMax = 0; else t = max( t, seek ); }   // body-seek.mjs: nothing here, or the first place there could be
       for ( int i = 0; i < 160; i++ ) {
         if ( i >= nMax ) break;
-        float d = MARCH( ro + rd * t );
+        float d = MARCH( ro + rd * t ); if ( d < nearD * t ) { nearD = d / max( t, 1e-3 ); nearT = t; }
         if ( uEther > .01 ) { float g = exp( - max( d, 0. ) * 90. ); rGlow += g * .05; rGlowT += g * .05 * rTrap; }   // ether: light gathered where the ray grazes the form
         if ( d < .0016 ) { hit = true; break; }
-        t += d * clamp( .8 - .36 * min( uChaos, 1.15 ) - uDisp * 3., .3, .8 ) * ( 1. - .2 * uRise );
+        t += max( d * clamp( .8 - .36 * min( uChaos, 1.15 ) - uDisp * 3., .3, .8 ) * ( 1. - .2 * uRise ), .4 * pix * t );   // (at least part of a pixel: a ray skimming a droplet used to spend all its steps beside it)
         if ( t > tEnd ) break;
+      }
+      if ( ! hit && nMax > 0 ) {
+        float off = nearD / pix; bool spent = t <= tEnd;   // how many pixels it missed by; spent: it ran out of steps skimming a part
+        if ( off < ( spent ? 1.5 : 1. ) ) { hit = true; t = nearT; rim = .4; cover = tCore < 1e8 ? 1. : clamp( 1. - off, 0., 1. ); if ( cover < .02 ) hit = false; }   // the outline fades over its last pixel instead of stepping, and a skimmed edge is no hole
       }
     }
     float wave = 0.;
@@ -1073,8 +1079,8 @@ ${CA_GLSL}
       wave = smoothstep( at + .04, at + .26, uBWave.w ); if ( wave > .97 ) hit = false;
     }
     if ( hit ) {
-      vec3 p = ro + rd * t, n = normalAt( p ), v = - rd;
-      float hideK = ( 1. - smoothstep( 0., .5, uHide ) ) * ( 1. - wave );
+      vec3 p = ro + rd * t, v = - rd, n = normalAt( p ); if ( rim > 0. ) n = normalize( n + rim * v );   // (edge-on it would mirror only the dark side of the room)
+      float hideK = ( 1. - smoothstep( 0., .5, uHide ) ) * ( 1. - wave ) * cover;
       vec3 sn = normalize( p ); vec2 suv = songUV( sn );
       vec3 songC0 = vec3( .5 ), sg = vec3( 0. ); vec4 gn = vec4( .5 ); vec2 pat = vec2( .5, 0. );
       // the living skin's height (r) and growth edges (g): materials catch light on the forms it carves, nothing is painted on
@@ -1236,43 +1242,17 @@ ${CA_GLSL}
     } else if ( tCore < 1e8 ) {
       vec3 p0 = ro + rd * tCore;
       float mu = max( dot( normalize( p0 ), - rd ), 0. );
-      // Exposed core only. Two nested flows at different optical depths
-      // slide past each other; the live pulse heats the gas, not the clock.
+      // A small sun: white-hot where it faces you, its currents turning slowly, its limb melting into its own glow.
       float pulse = clamp( .72 * uKick + .65 * uBeatPulse, 0., 1. );
       float power = max( 0., uCoreI + .6 * uGlow );
-      vec3 axis = p0 / max( .001, uCoreR );
-      axis.xy *= rot( uNucRot * .35 + .21 * uTime );
-      vec3 flow = axis * 3.7 + sin( axis.zxy * 3.1 + vec3( .72, -.51, .33 ) * uTime );
-      vec2 curl = sin( flow.xy + flow.z * .8 + sin( flow.yz + uTime * .53 ) );
-      float vein = 1. - smoothstep( .015, .24, abs( curl.x + .54 * curl.y ) );
-      float arc = 1. - smoothstep( .03, .31, abs( sin( flow.y * 1.5 - uTime * .8 + curl.x ) ) );
-      vec3 warm = mix( vec3( 1., .19, .045 ), uLight, .32 );
-      vec3 cool = mix( vec3( .12, .14, 1. ), vec3( .05, .92, 1. ), .5 + .5 * curl.y );
-      vec3 gas = mix( cool, warm, .25 + .52 * pulse );
-      vec3 lightCol = gas * ( .45 + .96 * mu + 1.4 * vein ) + cool * arc * .72;
-      lightCol += warm * ( .48 + pulse ) * pow( mu, 5. ) + cool * .88 * ( 1. - smoothstep( .05, .38, mu ) );
-      lightCol *= ( .48 + .74 * power / ( 1. + power ) ) * mix( 1., .6, uHide );
-      col = lightCol; alpha = 1.;
-      if ( uNuc > .01 ) {
-        // nucleus space: the core sphere maps to |q| < 1.35, slowly turning with the felt pulse
-        float sN = uCoreR / 1.35; mat2 rn = rot( uNucRot );
-        float tn = 0., trap = 1., hitN = 0.; vec3 q = p0;
-        float tMax = 2. * uCoreR;
-        for ( int i = 0; i < 48; i++ ) {
-          q = p0 + rd * tn; vec3 lq = q / sN; lq.xz *= rn;
-          float dj = julia( lq, trap ) * sN;
-          if ( dj < .0006 ) { hitN = 1.; break; }
-          tn += max( dj * .9, .0004 ); if ( tn > tMax ) break;
-        }
-        if ( hitN > .5 ) {
-          vec2 e = vec2( .002, 0. ); float tr;
-          vec3 lq = q / sN; lq.xz *= rn;
-          vec3 nn = normalize( vec3( julia( lq + e.xyy, tr ) - julia( lq - e.xyy, tr ), julia( lq + e.yxy, tr ) - julia( lq - e.yxy, tr ), julia( lq + e.yyx, tr ) - julia( lq - e.yyx, tr ) ) );
-          float rim = pow( 1. - max( dot( nn, - rd ), 0. ), 2. );
-          vec3 body = mix( uTissueC, uLight, clamp( trap * .7, 0., 1. ) ) * ( .45 + .55 * max( dot( nn, normalize( vec3( .3, .8, .5 ) ) ), 0. ) );
-          col = lightCol * ( 1. - .38 * uNuc ) + uNuc * ( body * gas * .86 + rim * cool * 1.25 );
-        }
-      }
+      vec3 axis = p0 / max( .001, uCoreR ); axis.xz *= rot( uNucRot * .35 + .12 * uTime );
+      vec3 q = axis * 1.7 + uJc.xyz * 1.5;   // the being's state (uJc) chooses where in the field it lives, so its weather is its own
+      vec3 bend = vec3( mNoise( q + vec3( 0., uTime * .16, 0. ) ), mNoise( q + 7.3 ), mNoise( q + vec3( 13.1, 0., - uTime * .13 ) ) ) - .5;
+      float cur = mNoise( q * 1.2 + bend * 2.2 ), fil = 1. - abs( 2. * mNoise( q * 1.9 + bend * 3.4 - uTime * .07 ) - 1. ); fil *= fil * fil;   // slow currents, and the bright threads between them
+      float core = smoothstep( .35, 1., mu + ( cur - .5 ) * .35 * uNuc + .12 * pulse );
+      col = uLight * ( .34 + .5 * smoothstep( 0., .75, mu ) ) + mix( uLight, uTissueC, .3 ) * fil * .34 * uNuc * mu;
+      col = mix( col, mix( uLight, vec3( 1., .97, .92 ), .8 ) * 1.35, core * core );
+      col *= ( .7 + .7 * power / ( 1. + power ) ) * mix( 1., .6, uHide ); alpha = 1.;
     }
     if ( ! hit && uCvA > .01 ) {   // through a hole, between the beads: the inside itself, in front of the core's light
       vec4 cv = textureLod( uCv, gl_FragCoord.xy / uRes, 0. ); float k = min( uCvA, 1. );
@@ -1283,7 +1263,7 @@ ${CA_GLSL}
     float halo = exp( - hx * hk ) * .9 + exp( - hx * 24. ) * 1.4;
     vec3 hcol = vec3( halo );
     if ( uSplit > .001 ) hcol = vec3( exp( - hx * hk * ( 1. - uSplit ) ) * .9 + exp( - hx * 24. * ( 1. - uSplit ) ) * 1.4, halo, exp( - hx * hk * ( 1. + uSplit ) ) * 1.9 + exp( - hx * 24. * ( 1. + uSplit ) ) * 1.4 );   // glitch: RGB split of the glow
-    float haloGain = hit ? .04 : mix( .025, mix( .72, .12, uHide ), smoothstep( 0., .12, hx ) );
+    float haloGain = hit ? .04 : mix( tCore < 1e8 ? .025 : .3, mix( .72, .12, uHide ), smoothstep( 0., .12, hx ) );
     col += uLight * htint * hcol * ( uGlow + uKick * 1.2 ) * haloGain * uHaloK;
     if ( uRays > .01 ) {   // the core speaks: faint streaks through the gaps
       vec2 rv = uv0; float ang = atan( rv.y, rv.x ), rl = length( rv );
@@ -1355,7 +1335,7 @@ ${EXT.shader.screen}
       float band = smoothstep( .45, .55, fract( lr * 2. - uJFlow * .05 + lum ) );
       col = mix( col, mix( col, max( 1. - col, 0. ), .85 ), band * smoothstep( .8, 1., J ) * on );
     }
-    if ( uGrade.a > .001 && ( hit || tCore < 1e8 ) ) col = mix( col, dot( col, vec3( .2126, .7152, .0722 ) ) * uGrade.rgb, uGrade.a );   // how the music feels, in the metal's own colour
+    if ( uGrade.a > .001 && ( hit || tCore < 1e8 ) ) col = mix( col, dot( col, vec3( .2126, .7152, .0722 ) ) * uGrade.rgb, uGrade.a * ( hit ? 1. : .5 ) );   // (the heart keeps more of its own light) how the music feels, in the metal's own colour
     float solid = 0.; if ( hit && uExpo < .999 ) { solid = 1. - exp( - max( col.r, max( col.g, col.b ) ) * 1.22 ); col *= uExpo; }    // the eye adapting to a bright body (being/page/exposure.mjs): its relief and hue stay readable in the loudest light (solid: it stays as opaque as it was)
     vec3 mapped = 1. - exp( - col * 1.22 );
     float lum = dot( col, vec3( .2126, .7152, .0722 ) ), mLum = 1. - exp( - lum * 1.22 );
