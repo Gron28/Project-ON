@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { PARTS, LIMBS, raise, lower, gradeOf, createStroke, sizeOf } from '../being/page/orchestra.mjs';
+import { heatOf, raspOf, wallOf, PARTS, LIMBS, raise, lower, gradeOf, createStroke, sizeOf } from '../being/page/orchestra.mjs';
 
 const make = () => {
   const U = { uMorphD: { value: .03 }, uCaD: { value: .03 }, uDisp: { value: .02 } };
@@ -92,4 +92,11 @@ test('machine music makes a smaller body, so its rings are seen', () => {
 test('music of only notes has no splashes and no lightning, and both come back after the frame', () => {
   const U = { uD: { value: [{ w: .3 }] }, uBoltC: { value: { r: 1, g: .8, b: .6 } } }, look = { k: 1, smooth: 0, clean: 1, energy: .5, grade: [1, 1, 1, .5] };
   const was = raise(U, {}, { limbs: 0 }, () => true, look); assert.ok(U.uD.value[0].w < .1 && U.uBoltC.value.r < .15); lower(U, was); assert.equal(U.uD.value[0].w, .3); assert.deepEqual(U.uBoltC.value, { r: 1, g: .8, b: .6 });
+});
+test('distorted guitars are a wall of sound: folk picking, disco, trap and a loud flute are not', () => {
+  const prof = (mid, low) => Float32Array.from({ length: 28 }, (_, i) => i < 7 ? low : i < 16 ? mid : .5), heat = (n, t, d, mid, low) => heatOf({ noisiness: n, tonality: t, density: d, wall: wallOf(prof(mid, low)) });
+  assert.ok(heat(.62, .97, .86, .88, .7) > .8, 'metal'); assert.ok(heat(.74, .94, .86, .82, .95) > .8, 'punk');
+  assert.ok(heat(.65, .99, .66, .93, .4) < .05, 'folk'); assert.ok(heat(.71, .74, .89, .55, .99) < .05, 'disco'); assert.ok(heat(.56, .99, .9, .5, .99) < .05, 'trap'); assert.ok(heat(0, 1, .9, 1, .2) < .05, 'a flute');
+  assert.equal(heatOf({}), 0); assert.ok(Number.isFinite(wallOf(new Float32Array(28))));
+  assert.ok(raspOf({ noisiness: .65, tonality: .99, density: .66 }) < .2 && raspOf({ noisiness: .88, tonality: 0, density: .2 }) > .85 && raspOf({ noisiness: .62, tonality: .97, density: .86 }) > .6);
 });

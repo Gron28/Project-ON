@@ -690,7 +690,7 @@ function choAnticip() {
 const AROUND = { on: false, it: null };
 function setAround(v, keep = true) {
   AROUND.on = !!v; if (keep) try { localStorage.setItem('on-around', AROUND.on ? '1' : '0'); } catch {}
-  if (AROUND.on && !AROUND.it) AROUND.it = import('./page/around.mjs').then((m) => m.createAround()).catch((e) => { console.error('around:', e.message); AROUND.it = null; return null; });
+  if (AROUND.on && !AROUND.it) AROUND.it = import('./page/around.mjs').then((m) => m.createAround({ calm: () => CALM })).catch((e) => { console.error('around:', e.message); AROUND.it = null; return null; });
   AROUND.it?.then((a) => a?.set(AROUND.on));
 }
 setTimeout(() => { try { if (localStorage.getItem('on-around') === '1') setAround(true, false); } catch {} });
@@ -2911,7 +2911,7 @@ renderer.setAnimationLoop(ts => {
   if (!frozen) time += dt * (.3 + S.awake * .7) * (1 + .4 * Q.den - .3 * Q.flow) * (.65 + .35 * mind.energy) * COS.flow * (MIRROR.on ? MIR.out.surge : 1);
   const surfaceDt = time - U.uTime.value;
   U.uTime.value = time; U.uAwake.value = S.awake;
-  stepPressure(U.uPressure.value, frozen ? 0 : dt, kickV * T.jolt, st.bass, st.lead, st.pads, hatV, S.awake * (1 - SLEEP.z));
+  stepPressure(U.uPressure.value, frozen ? 0 : dt, kickV * T.jolt * BOUNCE.k, st.bass * BOUNCE.k, st.lead, st.pads, hatV, S.awake * (1 - SLEEP.z));
   if (recallMix && !frozen) {
     // Bring back the turning contour, but always leave the kick and hats live.
     const p = U.uPressure.value, easePhrase = -Math.expm1(-dt * 12);

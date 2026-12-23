@@ -460,7 +460,7 @@ ${CA_GLSL}
     return d;
   }
   vec3 normalAt( vec3 p ) {
-    vec2 k = vec2( 1., -1. ); float h = .0018 + .018 * uSmooth;   // soft music: the light sees a smoother metal
+    vec2 k = vec2( 1., -1. ); float h = .0018 + .03 * uSmooth;   // soft music: the light sees a smoother metal
    
     vec3 n = vec3( 0. ); int four = min( 4, int( uRes.x ) );   // a loop the compiler cannot unroll: map() is long, and written out four times it doubled the time to link (6 s more on Intel Arc) for no speed
     for ( int i = 0; i < four; i ++ ) { vec3 e = i == 0 ? k.xyy : i == 1 ? k.yyx : i == 2 ? k.yxy : k.xxx; n += e * map( p + e * h ); }
@@ -479,9 +479,9 @@ ${CA_GLSL}
   // one at the side. It only ever gets brighter toward the lamps, so a highlight is a filled shape and never an outline; the calmer the
   // music, the softer their edges
   vec3 studio( vec3 r ) {
-    float s = .07 + .2 * uSmooth, h = dot( r, normalize( vec3( - .3, .85, .35 ) ) );
-    vec3 c = mix( vec3( .012, .012, .02 ), vec3( .24, .24, .28 ), smoothstep( - .35, .6, h ) ) + vec3( .16, .13, .11 ) * smoothstep( - .55, - 1., h );
-    c += vec3( 1.5, 1.45, 1.38 ) * smoothstep( .66 - s, .66 + s, h ) * ( .7 + .5 * smoothstep( .66, 1., h ) );
+    float s = .07 + .08 * uSmooth, lamp = .66 + .1 * uSmooth, h = dot( r, normalize( vec3( - .3, .85, .35 ) ) );
+    vec3 c = mix( vec3( .012, .012, .02 ), vec3( .24, .24, .28 ) * ( 1. - .5 * uSmooth ), smoothstep( - .35, .6, h ) ) + vec3( .16, .13, .11 ) * smoothstep( - .55, - 1., h );
+    c += vec3( 1.5, 1.45, 1.38 ) * smoothstep( lamp - s, lamp + s, h ) * ( .7 + .5 * smoothstep( lamp, 1., h ) );
     c += vec3( .5, .62, .85 ) * smoothstep( .86 - s, .86 + s, dot( r, vec3( .8, - .1, .59 ) ) );
     for ( int i = 0; i < 2; i ++ ) c += uBeamC[ i ] * smoothstep( .5, .97, dot( r, uBeamD[ i ] ) );   // the two brightest beams fall on it from where they shine
     return c + uLight * .22 * smoothstep( - .5, 1., h );
@@ -1224,6 +1224,8 @@ ${CA_GLSL}
       lacquer += mix( uLight, vec3( .86, .94, 1. ), .68 ) *
                  ( softbox * softbox * 1.35 + filament * ( .24 + 1.1 * uPressure.w ) );
       col = mix( col, lacquer, mix(.89,.18,skyWeight / wsum) * matA * ( 1. - uRise ) * ( 1. - .86 * uStudio ) );   // (with a whole room to reflect, only a breath of the lacquer: its stripes outline what they light)
+      float polish = uStudio * smoothstep( .2, .8, uSmooth ) * ( 1. - uRise );   // calm music: the metal is polished, so its grain and patterns give way to one clean reflection of the room
+      if ( polish > .01 ) col = mix( col, mix( f0, vec3( 1. ), .08 + .8 * fres ) * env( r, p ) * geoAO, .75 * polish );
       alpha = matA; col *= hideK; alpha *= hideK;
       if ( uEther > .01 ) {   // ether: the surface keeps only its silhouette and edges; the rest is light
         float rim = pow( 1. - ndv, 2.5 );

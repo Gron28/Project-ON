@@ -9,6 +9,14 @@ export const PARTS = {   // uniform: [quiet, full, who plays it]
 export const LIMBS = { lobes: 'uL', tendrils: 'uT', sats: 'uS', drops: 'uD', nuc: 'uNuc', tissue: 'uTissueA' };   // restraint's layers held back less: FLOOR.limbs under REST.g
 export const roomFor = (s) => (s > .74 ? .74 + (s - .74) * .42 : s);   // its light needs room round it: a loud body still grows, by less, so its rings are seen
 
+/** Distorted guitars: noisy and pitched at once, unbroken, and a wall through the middle of the ear (7..15 of its 28 bands stand
+ *  near the loudest). Plucked strings, hats over a synth or a deep bass are noisy and pitched too, and are none of these. */
+export const wallOf = (avg) => { let s = 0, top = 1e-6; for (let i = 0; i < 28; i++) top = Math.max(top, avg[i]); for (let i = 7; i < 16; i++) s += avg[i]; return s / 9 / top; };   // (avg: each band's own average over a few seconds; a single peak would hide the wall)
+const ramp = (x, a, b) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+export const heatOf = ({ noisiness = 0, tonality = 0, density = 0, wall = 0 }) => ramp(noisiness * tonality * density, .24, .44) * ramp(density, .7, .82) * ramp(wall, .66, .78);
+/** How much of the noise is the music's own voice: over notes that come and go it is only their pluck or breath. */
+export const raspOf = ({ noisiness = 0, tonality = 0, density = 0 }) => noisiness * (1 - .75 * tonality * (1 - ramp(density, .68, .84)));
+
 /** How far the spikes stand: smooth music lies down, deep bass is heavy and holds them in, distorted guitars (heat) bristle. */
 export const spikesOf = (v, { smooth = 0, deep = 0, heat = 0 }) => v * (1 - .8 * smooth) * (1 - .7 * deep * (1 - heat)) + .055 * heat;
 export const sizeOf = (e = .55) => .66 + .62 * Math.max(.25, Math.min(.8, e));   // quiet music is a small being in a large dark, loud music fills it
@@ -57,7 +65,7 @@ export function raise(U, g, floor, may = () => true, look = null) {
     const clean = Math.min(1, look.clean || 0) * lk;   // only notes, however short: nothing splashes and nothing cracks, those are a drum's
     if (clean > .01 && mine('uD')) { keep('uD'); U.uD.value.forEach((x) => { x.w *= 1 - .7 * clean; }); }
     if (clean > .01 && mine('uBoltC')) { const c = U.uBoltC.value, q = 1 - .9 * clean; was.push(['uBoltC', { r: c.r, g: c.g, b: c.b }]); c.r *= q; c.g *= q; c.b *= q; }
-    for (const [k, much] of [['uMorphD', .7], ['uCaD', .7]]) if (mine(k)) { keep(k); U[k].value *= 1 - much * look.smooth * lk; }
+    for (const [k, much] of [['uMorphD', .85], ['uCaD', .85], ['uSkinA', .7]]) if (mine(k)) { keep(k); U[k].value *= 1 - much * look.smooth * lk; }
     if (mine('uSpikes')) { keep('uSpikes'); const v = U.uSpikes.value, to = v + (spikesOf(v, look) - v) * lk; U.uSpikes.value = to; if (to > v && U.uDisp) { keep('uDisp'); U.uDisp.value = Math.max(U.uDisp.value, Math.min(.14, U.uDisp.value + to - v)); } }
   }
   return was;

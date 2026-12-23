@@ -11,8 +11,8 @@
 //   grains     = light carried along the rays: outward, drawn in as tension builds, thrown out by a drop
 //   afterimage = when the music cuts out after a build, the last rays and threads stay in the opposite colour
 /** ui: the study window's strip of switches (scratch/around-layers.cjs) */
-import { PARTS, roomFor, sizeOf, raise, lower, gradeOf, createStroke } from './orchestra.mjs';
-export function createAround({ ui = false } = {}) {
+import { heatOf, raspOf, wallOf, PARTS, roomFor, sizeOf, raise, lower, gradeOf, createStroke } from './orchestra.mjs';
+export function createAround({ ui = false, calm = () => false } = {}) {
   if (window.__around) return window.__around;
   const TAU = Math.PI * 2, clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x)), sm = (x) => { x = clamp(x); return x * x * (3 - 2 * x); };
   const HEX = ['#ff2400', '#ff5300', '#ff8c00', '#ffbf00', '#e5ff00', '#9acd32', '#00a651', '#00a693', '#0050ff', '#2e0a8c', '#8b00ff', '#b0004a'];   // being/cosmos/tables.mjs
@@ -125,9 +125,10 @@ precision highp float; in vec3 vC; out vec4 O; void main() { vec2 p = gl_PointCo
     const d = st.drums || {}, now = H.now, was = H.was; was.set(now);
     for (let j = 0; j < 12; j++) { now[j * 4] = H.n[j] * H.env * quiet; now[j * 4 + 3] = H.n[j] * quiet; }
     if (amp) for (let i = 0; i < 28; i++) { H.bp[i] = Math.max(amp[i], H.bp[i] * .9985, .004); /* against the loudest band of late: the ear's quiet bands never fall below about half of it, so only what is above that is sounding */ H.ba[i] = eased(H.ba[i], sm(clamp((amp[i] / H.top - .47) / .5)), dt, .01, .03 + .14 * H.soft); now[i * 4 + 1] = H.ba[i] * quiet; }
-    for (const [i, k] of [[112, 'kick'], [113, 'snare'], [114, 'hat']]) H.dr[k] = eased(H.dr[k], clamp(d[k]), dt, .014, .06), now[i] = H.dr[k] * quiet; now[112] = H.kickStroke * quiet; now[116] = H.snareStroke * H.crack * quiet; now[117] = H.pulse * quiet; now[118] = now[114]; now[115] = H.env * quiet;
+    for (const [i, k] of [[112, 'kick'], [113, 'snare'], [114, 'hat']]) H.dr[k] = eased(H.dr[k], clamp(d[k]), dt, .014, .06), now[i] = H.dr[k] * quiet; H.hush = eased(H.hush ?? 1, calm() ? .3 : 1, dt, .5); now[112] = H.kickStroke * quiet * H.hush; now[116] = H.snareStroke * H.crack * quiet * H.hush; now[117] = H.pulse * quiet * H.hush; now[118] = now[114]; now[115] = H.env * quiet;   // (Settings > Calm: the hits stay, as soft swells)
     const n = last - H.row, h = light.hist; for (let k = 1; k <= n; k++) { H.row++; const y = H.row & (ROWS - 1), o = y * 128, f = k / n; for (let i = 0; i < 128; i++) h[o + i] = 255 * clamp(was[i] + (now[i] - was[i]) * f); light.put(y); }
     H.top = 0; for (let i = 0; i < 28; i++) H.top = Math.max(H.top, H.bp[i]);
+    if (amp) { H.avg ||= new Float32Array(28); for (let i = 0; i < 28; i++) H.avg[i] = eased(H.avg[i], amp[i], dt, 2.5); H.wall = wallOf(H.avg); }
   }
   // ---- the orchestra (being/page/orchestra.mjs): the instrument each effect belongs to raises the floor under it
   const FLOOR = { limbs: 0 }; for (const k in PARTS) FLOOR[k] = 0;
@@ -149,7 +150,7 @@ precision highp float; in vec3 vC; out vec4 O; void main() { vec2 p = gl_PointCo
     if (mx > .05 && H.candT > .4 && H.dwell > 1.5 && (a !== H.pc || iv !== H.iv)) { H.pv = { pc: H.pc, iv: H.iv, age: H.dwell % AGAIN }; H.pc = a; H.iv = iv; H.x = 0; H.dwell = 0; }   // a new interval must last, and each figure stays at least 1.5 s
     H.x = Math.min(1, H.x + dt / .9); H.clear = eased(H.clear, mx > .02 ? sm((mx - sum / 12) / Math.max(.05, mx) * 1.6 - .15) : 0, dt, .8);
     const tension = clamp(Math.max(+S.tension || 0, .8 * (m.daAnticipation || 0))); H.tens = eased(H.tens, tension, dt, .5, 1.2); H.tPeak = Math.max(H.tens, H.tPeak * Math.exp(-dt / 4));
-    if (S.drop > (H.sDrop || 0) + .25) { H.drop = 1; H.drops = (H.drops || 0) + 1; } H.sDrop = S.drop; H.drop = Math.max(0, H.drop - dt / 3.2);   // its rise, since it fades in ~0.4 s and a slow frame can miss the top
+    if (S.drop > (H.sDrop || 0) + .25) { H.drop = calm() ? .3 : 1; H.drops = (H.drops || 0) + 1; } H.sDrop = S.drop; H.drop = Math.max(0, H.drop - dt / 3.2);   // its rise, since it fades in ~0.4 s and a slow frame can miss the top
     const lvl = b.earFrame ? +b.earFrame.level || 0 : 0; H.lvl = eased(H.lvl, lvl, dt, .02, .05); H.lvlAvg = eased(H.lvlAvg, lvl, dt, 1.5, 6);
     H.quiet = H.lvl < .12 * H.lvlAvg ? H.quiet + dt : 0;
     const holding = H.quiet > .1 && H.quiet < 3.5 && H.tPeak > .3 && H.lvlAvg > .004; if (holding && !H.ghost) H.ghost = { pc: H.pc, iv: H.iv, t: H.t }; H.hold = eased(H.hold, holding ? 1 : 0, dt, .12, .25); if (H.hold < .01) H.ghost = null;
@@ -167,9 +168,10 @@ precision highp float; in vec3 vC; out vec4 O; void main() { vec2 p = gl_PointCo
     H.mist = eased(H.mist || 0, H.clean * clamp(1 - 2.6 * c0('density')), dt, 1.5);   // held and nothing in it that starts: the strings lose their edges and become a haze
     H.deep = eased(H.deep || 0, c0('bassWeight'), dt, 1.5);
     H.liquid = eased(H.liquid || 0, clamp(1.1 * c0('bassWeight') - 1.3 * c0('brightness')), dt, 1.5);   // deep and dark: heavy liquid, not crumpled foil
-    H.heat = eased(H.heat || 0, sm(clamp((c0('noisiness', 0) * c0('tonality') * c0('density', 0) - .24) * 5)), dt, 1.2, 2.5);   // rough, pitched and unbroken at once: distorted guitars
+    H.heat = eased(H.heat || 0, heatOf({ noisiness: c0('noisiness', 0), tonality: c0('tonality'), density: c0('density', 0), wall: H.wall }), dt, 1.2, 2.5);   // rough, pitched and unbroken at once: distorted guitars
     H.kickPk = Math.max(dr.kick || 0, (H.kickPk || 0) * Math.exp(-dt / 2.5)); H.kick = eased(H.kick, clamp((H.kickPk - .15) * 1.6) * clamp(2.2 * c0('bassWeight') - .35 + .6 * (H.heat || 0)), dt, .4, 1.5);
-    H.grit = eased(H.grit, clamp(1.8 * Math.max(c0('roughness') - .15, c0('noisiness') - .38) + .7 * Math.max(0, c0('brightness') * c0('density') - .4)), dt, 1); H.soft = eased(H.soft, clamp(.5 + .8 * (c0('tonality') - .4) - .8 * (c0('density') - .4) - .9 * H.grit - .5 * Math.max(0, c0('noisiness') - .3) + .35 * clamp(1 - 6 * c0('noisiness', 1))), dt, 1);   // (nothing noisy in it at all: clean metal, however short its notes)
+    const rasp = raspOf({ noisiness: c0('noisiness'), tonality: c0('tonality'), density: c0('density') });
+    H.grit = eased(H.grit, clamp(1.8 * Math.max(c0('roughness') - .15, rasp - .38) + .7 * Math.max(0, c0('brightness') * c0('density') - .4)), dt, 1); H.soft = eased(H.soft, clamp(.5 + .8 * (c0('tonality') - .4) - .8 * (c0('density') - .4) - .9 * H.grit - .5 * Math.max(0, rasp - .3) + .35 * clamp(1 - 6 * c0('noisiness', 1))), dt, 1);   // (nothing noisy in it at all: clean metal, however short its notes)
     conduct(dt, b, { form: H.E, pads: +st.pads || 0, lead: +st.lead || 0, voice: +st.voice || 0, bass: +st.bass || 0, busy: c0('density'), tens: H.tens, grit: H.grit, flow: H.soft, hat: Math.max(dr.hat || 0, .5 * c0('brightness')), snare: Math.max(dr.snare || 0, .4 * H.grit) });
     remember(dt, b, st, holding);
   }
@@ -192,7 +194,8 @@ precision highp float; in vec3 vC; out vec4 O; void main() { vec2 p = gl_PointCo
   const beams = () => [...H.n.keys()].sort((a, b) => H.n[b] - H.n[a]).slice(0, 2).map((i) => ({ x: Math.cos(i / 12 * TAU - bent(.9, H.t)), y: Math.sin(i / 12 * TAU - bent(.9, H.t)), v: 2.2 * H.n[i] * H.env, c: NC.slice(i * 3, i * 3 + 3).map((x) => .35 + .65 * x) }));   // where the two loudest notes shine from
   let last = 0, raf = 0, lifted = []; const stat = { n: 0, ms: 0 };
   const still = () => cfg.alone && !ui && H.fade < .004 && Object.values(FLOOR).every((x) => x === 0);
-  function loop(now) { const raw = now - last; last = now; if (raw > 0) { stat.n++; stat.ms += raw; frame(Math.min(.1, raw / 1000)); } if (still()) { raf = 0; canvas.style.display = 'none'; return; } raf = requestAnimationFrame(loop); }
+  function loop(now) { raf = requestAnimationFrame(loop);   // first, so an error in one frame never leaves the light stuck on
+    const raw = now - last; last = now; if (raw > 0) { stat.n++; stat.ms += raw; frame(Math.min(.1, raw / 1000)); } if (still()) { cancelAnimationFrame(raf); raf = 0; canvas.style.display = 'none'; } }
   function start() { if (raf) return; canvas.style.display = ''; light.wipe(); last = performance.now(); raf = requestAnimationFrame(loop); }
   start();
   function strip() {   // each layer, how much, ON alone
