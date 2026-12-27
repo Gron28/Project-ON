@@ -64,7 +64,7 @@ function slide(w, o, n, out, v) {
   return true;
 }
 
-export function createAnalyzer({ sampleRate = 48000 } = {}) {
+export function createAnalyzer({ sampleRate = 48000, suppressKickSpill = false, monitor = null } = {}) {
   const sr = sampleRate;
   const dt = HOP / sr; // seconds per hop
   const hopRate = sr / HOP; // 93.75 Hz at 48 kHz
@@ -91,6 +91,7 @@ export function createAnalyzer({ sampleRate = 48000 } = {}) {
   const kLo = Math.max(1, Math.ceil(40 / binHz));
   const kHi = Math.max(kLo, Math.floor(150 / binHz));
   const sLo = kHi + 1;
+  const crackLo = Math.ceil(1000 / binHz);
   const sHi = Math.floor(5000 / binHz);
   const hLo = Math.ceil(6000 / binHz);
   const hHi = Math.min(NB - 1, Math.floor(16000 / binHz));
@@ -442,7 +443,7 @@ export function createAnalyzer({ sampleRate = 48000 } = {}) {
     let cenNum = 0;
     let cenDen = 0;
     let fKick = 0;
-    let fSnare = 0;
+    let fSnare = 0, fCrack = 0;
     let fHat = 0;
     let fEnv = 0; // raw log flux over the whole spectrum (activity, density)
     let fEnvLo = 0;
@@ -512,7 +513,7 @@ export function createAnalyzer({ sampleRate = 48000 } = {}) {
         } else {
           const d = lp[k] - lpPrev[k];
           if (d > 0) {
-            if (k <= sHi) fSnare += d;
+            if (k <= sHi) { fSnare += d; if (suppressKickSpill && k >= crackLo) fCrack += d; }
             else if (k >= hLo) fHat += d;
           }
         }
@@ -548,7 +549,11 @@ export function createAnalyzer({ sampleRate = 48000 } = {}) {
     for (let b = 0; b < 3; b++) {
       const f = flux[b];
       const thr = Math.max(FLOOR[b], 2.0 * fMean[b]);
-      const above = f > thr && f > REL * fPeak[b] && owner[b] === 1;
+      // A kick sweeping down through the low mids can trip both detectors.
+      // During its first three hops, require energy rising across the upper
+      // snare band too. A simultaneous broadband backbeat still gets through.
+      const spill = suppressKickSpill && b === 1 && hopIdx - lastHit[0] < 3 && fCrack < .35 * fSnare;
+      const above = !spill && f > thr && f > REL * fPeak[b] && owner[b] === 1;
       fMean[b] += kMean * (f - fMean[b]);
       const peak = f > fPeak[b] ? f : fPeak[b];
       fPeak[b] = Math.max(f, fPeak[b] * dPeak);
@@ -1437,6 +1442,7 @@ export function createAnalyzer({ sampleRate = 48000 } = {}) {
 
     analyseUpTo(index) {
       if (index > total) index = total;
+      if (monitor) monitor.read(ring, ringMask, Math.max(0, Math.floor(index)));
       // more than 1 s of backlog: skip ahead rather than burn CPU catching up
       if (index - pos > sr) {
         pos = index;

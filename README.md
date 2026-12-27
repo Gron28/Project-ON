@@ -17,12 +17,15 @@ shortcut, `--autostart` starts it on login, `--uninstall` removes them all), the
 - **Drag** it anywhere. **Right-click** it for options.
 - The tray icon opens **Settings**: audio source, size, always on top, start with Windows (start on login on Linux).
 - **Dashboard** (right-click or tray) shows what it hears, feels and decides, and controls colours, layers and tuning.
+  Under tuning, **Song form** controls how much each track shapes the original body. **Orbital form** at 0 keeps that body, 1 opens into orbits during sustained tonal passages, and 2 holds the orbits. Set both to 0 for the original movement.
 - It listens to Spotify when Spotify is running, otherwise to all system audio.
 
 - **Showcase**: dashboard → Actions → *Showcase (silent test run)*, or `./showcase.sh`: a separate window that plays silent synthetic
   music and walks through every state and animation, captioned (→ ← to step, space to pause). Your being is not touched.
 
 ## How it works
+
+The track key gives twelve pitch directions a repeatable arrangement. Without a track key, the first 1.6 seconds of audible input set the arrangement until a two-second rest. Bass spreads the body, lead notes pull it up, and individual pitches extend their own lobes. Kicks pulse the body, snares send out rings and high attacks sharpen the surface. The controls for rings and spikes still apply.
 
 Its senses and inner life are built from mechanisms shared by hearing animals, not from a language model: a self-tuned
 critical ear (Hopf oscillators), excitable tissue held near criticality, startle, a felt pulse that learns to predict

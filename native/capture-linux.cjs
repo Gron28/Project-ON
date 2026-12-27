@@ -14,7 +14,7 @@ const { spawn, execFileSync } = require('node:child_process');
 const HIDE = /speech-dispatcher|^pulsesink$/i;   // background streams nobody listens to
 const key = (n) => String(n || '').toLowerCase().replace(/\.instance.*$/, '').replace(/\.exe$/, '').trim();
 let own = () => new Set([process.pid]);
-const FORMAT = ['--format=s16le', '--rate=48000', '--channels=2', '--raw', '--latency-msec=20'];
+const FORMAT = ['--format=s16le', '--rate=48000', '--channels=2', '--raw', '--latency-msec=10'];
 
 function sinkInputs() {
   const out = execFileSync('pactl', ['-f', 'json', 'list', 'sink-inputs'], { encoding: 'utf8', timeout: 2000, maxBuffer: 4 << 20 });
