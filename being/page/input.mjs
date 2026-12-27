@@ -47,12 +47,13 @@ export function createInput({ an, voice, pushIn }) {
   return { ST, stereoChunk, stereoAt, takePcm };
 }
 // all system audio (getDisplayMedia): an AudioWorklet that posts interleaved stereo blocks
+export const TAP_FRAMES = 256;
 export const WORKLET = `class Tap extends AudioWorkletProcessor {
-  constructor() { super(); this.b = new Float32Array(2048); this.n = 0; }
+  constructor() { super(); this.b = new Float32Array(${2 * TAP_FRAMES}); this.n = 0; }
   process(inputs) {
     const c = inputs[0]; if (!c || !c.length) return true;
     const l = c[0], r = c[1] || l;
-    for (let i = 0; i < l.length; i++) { this.b[this.n++] = l[i]; this.b[this.n++] = r[i]; if (this.n === 2048) { this.port.postMessage(this.b); this.b = new Float32Array(2048); this.n = 0; } }
+    for (let i = 0; i < l.length; i++) { this.b[this.n++] = l[i]; this.b[this.n++] = r[i]; if (this.n === this.b.length) { this.port.postMessage(this.b); this.n = 0; } }
     return true;
   }
 }

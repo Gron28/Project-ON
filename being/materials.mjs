@@ -135,6 +135,9 @@ export function createMaterials(rand = Math.random) {
   const x = new Float32Array(N), h = new Float32Array(N), shown = new Float32Array(N);
   x[0] = 1; shown[0] = 1;
   const slots = [0, -1, -1, -1];
+  const target = new Float32Array(N);
+  const order = Array.from({ length: N }, (_, i) => i);
+  const compare = (a, b) => x[b] - x[a] || a - b;
   let fast = 0;   // > 0 for a few seconds after a moment
   const st = {
     x, h, shown, slots,
@@ -148,7 +151,8 @@ export function createMaterials(rand = Math.random) {
     step(dt, aff, o = {}) {
       dt = Math.min(0.1, Math.max(0, dt || 0));
       fast = Math.max(0, fast - dt / 6);
-      const tau = 7 - 5 * fast;   // seconds: slow between moments, quick at them
+      const blend = o.blend || 0;
+      const tau = (7 - 5 * fast) / (1 + 1.65 * blend);   // seconds: slow between moments, quick at them
       let sum = 0; for (let i = 0; i < N; i++) sum += x[i];
       for (let i = 0; i < N; i++) {
         const a = (aff[i] || 0) + (o.dna ? o.dna[i] || 0 : 0) - 0.6 * h[i];
@@ -157,24 +161,27 @@ export function createMaterials(rand = Math.random) {
         h[i] = Math.min(0.8, Math.max(0, h[i] + dt * (shown[i] > 0.3 ? 0.02 * shown[i] : -0.004)));
       }
       // targets: the strongest few, sharpened (power) so a clear leader stays clear and weak ones fall away
-      const order = Array.from({ length: N }, (_, i) => i).sort((a, b) => x[b] - x[a]);
-      const target = new Float32Array(N);
+      order.sort(compare);
+      target.fill(0);
       if (Number.isInteger(o.force) && o.force >= 0 && o.force < N) target[o.force] = 1;
       else {
-        let t = 0; for (let r = 0; r < SLOTS; r++) { const i = order[r]; target[i] = Math.pow(Math.max(0, x[i]), 3); t += target[i]; }
+        let t = 0; for (let r = 0; r < SLOTS; r++) { const i = order[r]; target[i] = Math.pow(Math.max(0, x[i]), 3 - .85 * blend); t += target[i]; }
         // when nothing is strongly wanted, what is left goes home to liquid metal (weak wants are not spread evenly)
         const floor = 0.125, d = Math.max(t, floor);
         for (let i = 0; i < N; i++) target[i] /= d;
         target[0] += Math.max(0, floor - t) / floor;
-        for (let i = 0; i < N; i++) if (target[i] < 0.08) target[i] = 0;   // a trace is noise, not a feeling
+        for (let i = 0; i < N; i++) if (target[i] < .08) {
+          const ramp = target[i] / .08;
+          target[i] *= blend * ramp * ramp * (3 - 2 * ramp);
+        }   // a trace is noise, not a feeling
       }
       // slots: an outsider that wants in replaces a slot whose material has faded; that fading is asked for here
       const inSlot = (i) => slots.includes(i);
-      const wanting = order.filter((i) => target[i] > 0 && !inSlot(i));
-      for (const i of wanting) {
+      for (const i of order) {
+        if (target[i] <= .0025 || inSlot(i)) continue;
         // a slot is free only once its material is truly gone: the shader mixes slots by relative weight, so a material at
         // 0.02 can still be plainly visible, and swapping it then changed the colour in one frame
-        let free = slots.findIndex((s) => s < 0 || shown[s] < 0.0025);
+        let free = slots.findIndex((s) => s < 0 || (shown[s] < 0.0025 && target[s] < target[i]));
         if (free < 0) {   // ask the weakest slot whose target is lower to fade out
           let weakest = -1; for (let s = 0; s < SLOTS; s++) if (target[slots[s]] < target[i] && (weakest < 0 || target[slots[s]] < target[slots[weakest]])) weakest = s;
           if (weakest >= 0) target[slots[weakest]] = 0;
@@ -183,8 +190,14 @@ export function createMaterials(rand = Math.random) {
         if (slots[free] >= 0) shown[slots[free]] = 0;
         slots[free] = i;
       }
-      const k = 1 - Math.exp(-dt / (Number.isInteger(o.force) ? 0.4 : 2.2 - 1.4 * fast));
-      const kOut = 1 - Math.exp(-dt / (Number.isInteger(o.force) ? 0.4 : 1.2 - 0.6 * fast));   // leaving: a little quicker, still a fade
+      // During a complete change of palette, keep the leading material
+      // until one of the others has made space for the incoming mixture.
+      if (blend > 0 && !slots.some(i => i >= 0 && target[i] > .0025)) {
+        const anchor = st.lead;
+        target[anchor] = shown[anchor];
+      }
+      const k = 1 - Math.exp(-dt / (Number.isInteger(o.force) ? 0.4 : (2.2 - 1.4 * fast) / (1 + .82 * blend)));
+      const kOut = 1 - Math.exp(-dt / (Number.isInteger(o.force) ? 0.4 : (1.2 - .6 * fast) / (1 + .72 * blend)));   // leaving: a little quicker, still a fade
       for (let i = 0; i < N; i++) { const to = inSlot(i) ? target[i] : 0; shown[i] += (to - shown[i]) * (to === 0 ? kOut : k); }
       if (slots.every((s) => s < 0 || shown[s] < 0.01)) { slots[0] = 0; shown[0] = Math.max(shown[0], 0.01); }   // never nothing
       return st;

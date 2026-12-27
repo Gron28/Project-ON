@@ -115,6 +115,11 @@
    silence > 5 s       -> dormant: everything retracts and dims, and it renders every 3rd frame
    Sync: look.offset delays the analysis by the output latency so the visuals meet the sound at your ears. */
 import * as THREE from 'three';
+import { createSongForm } from './song-form.mjs';
+import { createLiveFeel } from './live-feel.mjs';
+import { createResonance } from './resonance.mjs';
+import { createOrbitPalette, signs } from './orbit-palette.mjs';
+import { createOrbits } from './page/orbits.mjs';
 import { createAnalyzer } from './analysis.mjs';
 import { createBrain } from './ml/brain.mjs';
 import { createBeat } from './ml/beat.mjs';
@@ -168,7 +173,7 @@ const pet = window.pet || new Proxy({}, {
   }
 });
 /* tuning: multipliers from the Tune window (1 = the designed look) */
-const T = { sens: 1, curve: 1, react: 1, size: 1, thick: 1, visc: 1, turb: 1, turbSpeed: 1, turbDetail: 1, wobble: 1, lobes: 1, reach: 1, spin: 1, sway: 1, pulse: 1, jolt: 1, jitter: 1, drops: 1, dropSize: 1, fall: 1, swirl: 1, burst: 1, core: 1, bright: 1, halo: 1, glow: 1, open: 1, vibrato: 1, tremble: 1, spikes: 1, spikeDetail: 1, ring: 1, ringSpeed: 1, motes: 1, glints: 1, film: 1, tint: 1, reflect: 1, zoom: 1, res: 1, mixKick: 1, mixSnare: 1, mixHat: 1, mixBass: 1, mixLead: 1, mixPads: 1, mixNotes: 1, pan: 1, width: 1, height: 1, absRel: 1, flow: 1, grain: 1, frac: 1, harmony: 1, drift: 1, detail: 1, weight: 1, voice: 1, reorg: 1 };
+const T = { songForm: 1, orbit: 1, fibers: 1, sens: 1, curve: 1, react: 1, size: 1, thick: 1, visc: 1, turb: 1, turbSpeed: 1, turbDetail: 1, wobble: 1, lobes: 1, reach: 1, spin: 1, sway: 1, pulse: 1, jolt: 1, jitter: 1, drops: 1, dropSize: 1, fall: 1, swirl: 1, burst: 1, core: 1, bright: 1, halo: 1, glow: 1, open: 1, vibrato: 1, tremble: 1, spikes: 1, spikeDetail: 1, ring: 1, ringSpeed: 1, motes: 1, glints: 1, film: 1, tint: 1, reflect: 1, zoom: 1, res: 1, mixKick: 1, mixSnare: 1, mixHat: 1, mixBass: 1, mixLead: 1, mixPads: 1, mixNotes: 1, pan: 1, width: 1, height: 1, absRel: 1, flow: 1, grain: 1, frac: 1, harmony: 1, drift: 1, detail: 1, weight: 1, voice: 1, reorg: 1 };
 const cv = document.getElementById('c'), TEST = new URLSearchParams(location.search).has('test');
 const renderer = new THREE.WebGLRenderer({ canvas: cv, alpha: true, premultipliedAlpha: true, antialias: false, powerPreference: 'low-power', preserveDrawingBuffer: TEST });
 renderer.setClearColor(0, 0);
@@ -314,7 +319,36 @@ LAY.under.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMate
   blending: THREE.CustomBlending, blendSrc: THREE.OneMinusDstAlphaFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.OneMinusDstAlphaFactor, blendDstAlpha: THREE.OneFactor,
   vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }',
   fragmentShader: 'precision highp float; varying vec2 vUv; uniform sampler2D uT; uniform float uK; void main(){ gl_FragColor = texture2D(uT, vUv) * uK; }' })));
+let orbits, orbitMix = 0;
+const brew = createOrbitPalette(), orbitAff = new Float32Array(N_MAT);
+const orbitU = { ...U, uFeel: { value: new THREE.Vector4() }, uAccent: { value: new THREE.Vector4() },
+  uBrew: { value: new THREE.Vector4() }, uAlloy: { value: new THREE.Vector4() }, uMineral: { value: new THREE.Vector3() },
+  uSign: { value: Array.from({ length: NOTES }, () => new THREE.Vector4()) } };
+
+function orbitFrame(dt) {
+  const enabled = DEV.mat < 0 && !window.__matSlots && !window.__layers && EXT.lead < .01 && U.uRise.value < .01;
+  orbitMix = enabled ? sm(0, 1, songForm.orbit) : 0;
+  if (!orbitMix) return;
+  orbits ??= createOrbits(THREE, renderer, camera, orbitU);
+  // The alternate form may read the metal palette but never changes it.
+  orbitAff.set(MAT.aff);
+  brew.step(dt, orbitAff, MAT.m.shown, MIX.notes, liveFeel, c01(liveFeel.level * 3));
+  orbitU.uFeel.value.set(liveFeel.drive, liveFeel.warmth, liveFeel.tension, liveFeel.attack);
+  orbitU.uAccent.value.set(songForm.kick, songForm.snare, songForm.hat, songForm.weight);
+  orbitU.uBrew.value.set(brew.phase, brew.amount, brew.lift, brew.twist);
+  orbitU.uMineral.value.fromArray(brew.mineral);
+  orbitU.uAlloy.value.set(brew.alloy[0], brew.alloy[1], brew.alloy[2], brew.contact);
+  for (let j = 0; j < NOTES; j++) {
+    const pc = FIFTHS[j], sign = signs[pc], stone = MATERIAL_LIGHT[sign.stone];
+    const metal = MATERIAL_LIGHT[sign.metal], element = MATERIAL_LIGHT[sign.element];
+    orbitU.uSign.value[j].set(.5 * stone[0] + .3 * metal[0] + .2 * element[0],
+      .5 * stone[1] + .3 * metal[1] + .2 * element[1],
+      .5 * stone[2] + .3 * metal[2] + .2 * element[2], brew.notes[pc]);
+  }
+  orbits.step(dt, T, MIX, look.fx);
+}
 function renderBeing() {
+  if (orbitMix === 1) return orbits.draw();
   const L = window.__layers, s0 = U.uScale.value;
   if (L) {
     if (LAY.n++ % (L.every || 1) === 0) {
@@ -335,7 +369,8 @@ function renderBeing() {
   renderer.setRenderTarget(fbB); renderer.render(fbScene, camera);
   const t = fbA; fbA = fbB; fbB = t;
   CO.uFb.value = fbA.texture; CO.uScene.value = QUAL.up ? UP.render(sceneRT) : sceneRT.texture;   // a smaller body is upscaled to the window
-  renderer.setRenderTarget(null); renderer.render(coScene, camera);
+  if (orbitMix > 0) orbits.draw(orbitMix, coScene);
+  else { renderer.setRenderTarget(null); renderer.render(coScene, camera); }
 }
 // render resolution: the Settings slider (QUAL.res) is the ceiling; with 'auto' the governor (being/page/quality.mjs) eases unseen
 // work first and lowers QUAL.k last when frames run long, and climbs back when there is room. QUAL.k scales only the body and
@@ -357,7 +392,9 @@ addEventListener('resize', resize); resize();
 installQualityLab({ THREE, renderer, U, CO, QUAL, UP, resize, scene, camera, coScene, sceneRT, T });   // lab: window.__qualLab (being/page/quality-lab.mjs)
 
 /* ---------- the analysis engine and audio in ---------- */
-const SR = 48000, an = createAnalyzer({ sampleRate: SR });
+const SR = 48000, liveFeel = createLiveFeel(SR), resonance = createResonance();
+const an = createAnalyzer({ sampleRate: SR, suppressKickSpill: true, monitor: liveFeel });
+const songForm = createSongForm(), songTint = new THREE.Color();
 let lastIn = 0, zacc = 0, sys = null, received = 0, frames = 0, lastFrameMs = 0;
 const ZERO = new Float32Array(4096);
 let brain = null, beatOrgan = null;
@@ -528,6 +565,7 @@ async function onTrack(t) {
   let prior = null; try { prior = JSON.parse(localStorage.getItem('being-groove-' + SEED) || 'null'); } catch {}
   timing.reset(prior);
   MEM.key = t.key;
+  songForm.track(t.key ? keyHash(t.key) : null);
   MIR.newSong(keyHash(t.key)); PLACE.ring.fill(-1); PLACE.cur = -1; Object.assign(SECT, { list: [], cur: -1, at: -1e9, known: false, kh: keyHash(t.key) | 1 });
   Object.assign(CHO, { t0: Math.max(0, an.total - Math.round(LATM.delay * 48)) / SR, secs: [], drops: [], known: [], knownDrops: [], match: 0 });
   VOICE.love.fill(0); VOICE.chroma.fill(0); voice.interrupt();
@@ -1176,7 +1214,7 @@ function placeSats(dt, bass, xc) {
    Now and then one comes alive: a wave runs from root to tip, swinging it in two planes like a tail or a tongue; more
    often when the music flows, and it settles back into a stiff arc after a while. */
 function placeTendrils(dt, lead) {
-  const len = (.38 + .3 * lead + .25 * Math.min(1, Q.harm)) * .75, R = U.uShellR.value;   // reach kept inside the window's round mask (alpha fades past ~.4 of its height)
+  const len = (.38 + .3 * lead + .25 * Math.min(1, Q.harm)) * .75 * (1 + .48 * songForm.strength * songForm.lift), R = U.uShellR.value;   // reach kept inside the window's round mask (alpha fades past ~.4 of its height)
   for (let i = 0; i < NT; i++) {
     const LT = window.__tendrils, o = TD[i], thr = i === 0 ? .1 : i === 1 ? .2 : i === 2 ? .45 : .65, pres = LT ? 1 : sm(thr, thr + .15, Q.flow) * S.awake, base = TP * i;   // lab: window.__tendrils = { wv } shows all four
     if (pres < .02) { U.uT.value[base + 1].w = 0; o.wv = 0; continue; }
@@ -1326,6 +1364,7 @@ function glitch() {   // fracture: freeze motion for 1-3 frames, a small jump, a
   glitchHit(.5 + .4 * Math.min(1, Q.frac));
 }
 function drumHit(type, s, live) {   // a drum hit on the body (heard, or predicted ahead of time)
+  if (live) resonance.hit(type, s);
   if (type === 'kick') { V.kick = Math.max(V.kick, s); S.spawnPan = S.panLo; if (live) { hitDrop(.05 + .06 * s); if (Q.frac > .35 && Math.random() < Q.frac * .6) spawnShard(.04 + .03 * s); if (Q.frac > .65 && Math.random() < .1 * Q.frac) glitch(); const j = s * S.xc * S.xc * .35 * T.jitter * BOUNCE.k; S.jit.x += (Math.random() - .5) * j; S.jit.y += (Math.random() - .5) * j; S.jit.z += (Math.random() - .5) * j; } }
   else if (type === 'snare') { V.snare = Math.max(V.snare, s); S.spawnPan = S.panHi; if (look.fx.rings) S.ring = 0; if (live && Q.frac > .65 && Math.random() < .2 * Q.frac) glitch(); if (live) { if (Q.frac > .35 && Math.random() < Q.frac * .5) spawnShard(.035); hitDrop(.04 + .04 * s); if (S.tension > .3) hitDrop(.035); } }
   else if (type === 'hat') { V.hat = Math.max(V.hat, s); S.spawnPan = S.panHi; if (live && Math.random() < .25) hitDrop(.03); }
@@ -1378,7 +1417,7 @@ if (TEST) pet.onSnap(() => {
     '| notes', Array.from(st.notes, (v, i) => NN[i] + ':' + v.toFixed(2)).join(' '), '| drops', dropsAlive, '| light', look.light, rngRgb.map(v => v.toFixed(2)).join(','),
     '| ml', mlLine(), 'seed', ML.seed, 'novelty', ML.sp ? ML.sp.novelty.toFixed(2) : '-', 'taste conf', ML.sug ? ML.sug.confidence.toFixed(2) : '-', 'skin', ML.skin, U.uSkinA.value.toFixed(2), 'mind', ML.mindState, ML.mind ? JSON.stringify({ a: ML.mind.archetype, e: +ML.mind.energy.toFixed(2) }) : '-', 'fb', JSON.stringify(ML.fb), 'brain ms', ML.brain ? ML.brain.ms : '-',
     '| received s', (received / SR).toFixed(2), 'frames', frames, 'frame ms', lastFrameMs.toFixed(1), 'pcm age ms', (performance.now() - lastIn).toFixed(0));
-  renderer.render(scene, camera); pet.snap(cv.toDataURL('image/png'));
+  renderBeing(); pet.snap(cv.toDataURL('image/png'));
 });
 
 /* ---------- lobes: 12 directions spread evenly in 3D (icosahedron vertices), ordered so fifths are neighbours ---------- */
@@ -1425,8 +1464,14 @@ function placeLobes(dt, t, st, kickV) {
     LOBE_R[j] = Math.max(0, LOBE_R[j] + hdt * LOBE_V[j]);
     const wTarget = v > 0 ? (.072 + v * .125 + bass * .03) * T.lobes * sizeF : 0;
     LOBE_W[j] += (wTarget - LOBE_W[j]) * (1 - Math.exp(-hdt / (wTarget > LOBE_W[j] ? .035 : .14)));
-    const c = shellR + LOBE_R[j];
-    U.uL.value[j].set(dir.x * c, dir.y * c, dir.z * c, LOBE_W[j] > .003 ? LOBE_W[j] : 0);
+    // Retain the original rotating note directions. Each song also has a
+    // stable set of roots which the current pitches draw towards the surface.
+    const f = songForm, bias = .7 * f.strength;
+    dir.set(dir.x + bias * (f.x[j] - dir.x), dir.y + bias * (f.y[j] - dir.y),
+            dir.z + bias * (f.z[j] - dir.z)).normalize();
+    const c = shellR + LOBE_R[j] + f.reach[j] * f.strength * T.reach;
+    const radius = Math.max(LOBE_W[j], f.radius[j] * f.strength * T.lobes);
+    U.uL.value[j].set(dir.x * c, dir.y * c, dir.z * c, radius > .003 ? radius : 0);
     lobeColour(look.lobes, pc, j, U.uNoteC.value[j]);
   }
 }
@@ -1476,7 +1521,7 @@ function mixState(s) {
    mind    -> a local LLM (main process) choosing an archetype, colour, energy and skin pattern
    skin    -> a Lenia cellular automaton growing patterns over the metal
    The sliders you set stay the base; everything learned multiplies on top and glides in over ~1 s. */
-const NO_LEARN = new Set(['res', 'zoom', 'absRel', 'learn', 'species', 'mindAmt', 'skinAmt', 'pan', 'width', 'height', 'mixKick', 'mixSnare', 'mixHat', 'mixBass', 'mixLead', 'mixPads', 'mixNotes']);
+const NO_LEARN = new Set(['songForm', 'orbit', 'fibers', 'res', 'zoom', 'absRel', 'learn', 'species', 'mindAmt', 'skinAmt', 'pan', 'width', 'height', 'mixKick', 'mixSnare', 'mixHat', 'mixBass', 'mixLead', 'mixPads', 'mixNotes']);
 const ML = { user: {}, target: {}, keys: [], range: {}, sp: null, sug: null, mind: null, brain: null, title: '', fb: { liked: 0, disliked: 0, recent: null }, lastThink: -1e9, seed: -1,
   mindState: 'off', sec: 0, skin: 'none', skinAt: 0, saveAt: 0, saved: null, looks: 0 };
 for (const k of ['learn', 'species', 'mindAmt', 'skinAmt']) T[k] = 1;
@@ -1571,6 +1616,7 @@ function onTune(tune) {
   // your own slider changes teach the taste model what you want for this kind of music
   ML.looks++;   // your sliders are the base everywhere; the taste model learns only from ♥ / ✕, on top of them
   retarget();
+  T.orbit = ML.target.orbit;
   const res = ML.user.res ?? 1; if (T.res !== res) { T.res = res; resize(); }
   if (ML.looks === 1) for (const k in ML.target) T[k] = ML.target[k];   // the first time, start from the values directly
 }
@@ -2719,6 +2765,7 @@ renderer.setAnimationLoop(ts => {
   // no input: keep the analysis running in real time with silence, so it decays naturally
   if (f0 - lastIn > 250) { zacc += dt * SR; let n = zacc | 0; zacc -= n; while (n > 0) { const m = Math.min(n, 4096); an.push(ZERO.subarray(0, m)); feedBeing(ZERO.subarray(0, m)); n -= m; } }
   an.analyseUpTo(Math.max(0, an.total - Math.round(LATM.delay * 48)));
+  liveFeel.step(dt, an.state, ML.av && f0 - ML.avT < 5000 ? ML.av : null, f0 - lastIn > 90 + LATM.delay);
   const evsNow = an.drain();
   readChar(an.state, dt); deriveChar();
   beingEvents(mind.step(dt, earFrame, onsetPeak, { tension: an.state.structure.tension, intensity: an.state.intensityAbs ?? an.state.intensity, familiarity: MEM.song ? MEM.song.familiarity : undefined, progress: MEM.song ? MEM.song.progress : undefined, rhythm: DIALS.rhythm, beat: MIRROR.on ? clockStep(dt) : an.state.beat, predicted: timing.predicted * timing.readiness, tissue: tissueStats, proprio: phys,
@@ -2728,6 +2775,9 @@ renderer.setAnimationLoop(ts => {
   rhythmFrame(dt); orgDriveFrame(dt, f0);
   energyFrame(dt);
   const st = mixState(an.state), bs = st.beat, structure = st.structure;
+  const presence = S.awake * (1 - SLEEP.z) * (1 - EXT.lead);
+  resonance.step(dt, st, S.panHi, presence, T.react);
+  songForm.step(dt, st, an.state.character, liveFeel, resonance, T.songForm * presence, T.orbit, T);
   // hit envelopes: the engine's smoothed ones, plus the instant ones from events
   const kickV = Math.max(st.drums.kick, V.kick), snareV = Math.max(st.drums.snare, V.snare), hatV = Math.max(st.drums.hat, V.hat);
   V.kick *= Math.exp(-dt * T.react / .11); V.snare *= Math.exp(-dt * T.react / .14); V.hat *= Math.exp(-dt * T.react / .06);
@@ -2846,6 +2896,10 @@ renderer.setAnimationLoop(ts => {
   { const ml = materialLight(MAT.m.shown); if (ml) lightTo.lerp(COS.c.setRGB(...ml.rgb), ml.w); }   // what it is made of colours its light
   if (COS.t && COS.t.light) lightTo.lerp(COS.c.setRGB(...COS.t.light.rgb), COS.t.light.w);   // the sky modes' light
   if (ORGD.k > 0) lightTo.lerp(ORGD.col, ORGD.colW * ORGD.k);   // the organism's chromatophores and feeling tint the light (ORGD, by strength)
+  if (look.light === 'being' || look.light === 'music') {
+    songTint.setHSL(songForm.hue + .09 * liveFeel.warmth, .75, .56);
+    lightTo.lerp(songTint, .36 * songForm.strength);
+  }
   U.uLight.value.lerp(lightTo, 1 - Math.exp(-dt * 1.5));
   { const m = FINISH[look.finish] || FINISH.chrome; metalTo.setRGB(m[0], m[1], m[2]).lerp(lightTo, .1); if (COS.t && COS.t.metal) metalTo.lerp(COS.c.setRGB(...COS.t.metal.rgb), COS.t.metal.w); }
   metalTo.lerp(COS.c.setHSL(BUILD.tint[0], BUILD.tint[1], .6), .2);   // its own tint in the metal
@@ -2874,10 +2928,23 @@ renderer.setAnimationLoop(ts => {
   EXT.frame?.(dt, 1);
   mirrorFrame(dt, st);
   danceFrame(dt);
+  // The creature's posture has inertia. Apply the audible attacks afterwards
+  // so its spring never absorbs the leading edge of a kick or snare.
+  const f = songForm;
+  U.uWide.value = THREE.MathUtils.clamp(U.uWide.value + f.strength * f.spread * T.width +
+    .1 * (f.kick - f.rebound) * T.jolt, -.3, .6);
+  U.uScale.value *= 1 + .09 * f.kick * T.pulse;
+  U.uShift.value.y += .036 * (f.lift * T.height - f.weight * T.weight) * f.strength - .02 * f.kick * T.jolt;
+  U.uCoreI.value *= 1 + .65 * f.lift * f.strength;
+  U.uSH.value[4] += .047 * f.weight * f.strength;
+  U.uSH.value[11] += .043 * f.snare * T.jolt;
+  if (look.fx.spikes) U.uSpikes.value += .037 * f.hat * T.spikes;
+  if (look.fx.rings) U.uRingA.value = Math.max(U.uRingA.value, f.snare * T.ring);
   voiceFrame(dt);
   hatchFrame(dt); formFrame(dt); reactFrame(dt);
   aweFrame(dt); thinkFrame(dt); fidgetFrame(dt);
-  beadsFrame(dt);
+  orbitFrame(frozen ? 0 : dt);
+  if (orbitMix < 1) beadsFrame(dt);
   gpuPoll(); QUAL.gpu = FTM.poll();
   // fast asleep (silence: shell whole, breathing at ~0.2 Hz, everything dimmed), or capped by the governor on a fast display: draw every other frame. The aura runs two of its passes in one
   // (x -> d*d*x + (1+d)*g*scene is exactly two applications of x -> d*x + g*scene), so its trails fade at the same rate
@@ -2885,7 +2952,7 @@ renderer.setAnimationLoop(ts => {
   if ((S.awake > .05 || ++skip % 3 === 0) && (!half || (++halfSkip & 1) === 0)) {
     if (half) { const d = FB.uDecay.value; FB.uGain.value *= 1 + d; FB.uDecay.value = d * d; }
     FTM.begin();
-    if (U.uMorphA.value > .009 || window.__bakeAlways) gpuTime('bake', morph.ensure);   // the grown form is sampled (body, beads) only above .01: hidden, it is not baked
+    if ((orbitMix < 1 && U.uMorphA.value > .009) || window.__bakeAlways) gpuTime('bake', morph.ensure);   // the grown form is sampled (body, beads) only above .01: hidden, it is not baked
     CELLAB?.render(dt);
     gpuTime('body', renderBeing);
     FTM.end();
