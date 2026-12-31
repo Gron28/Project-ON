@@ -356,6 +356,7 @@ function feed(s) {
   DEXT.feed?.(s);
   if (CTL.jMode && s.journey) { const j = s.journey; if (document.activeElement !== CTL.jMode) CTL.jMode.value = j.mode; if (document.activeElement !== CTL.jPal) CTL.jPal.value = j.pal;
     CTL.jInfo.textContent = j.mode === 'off' ? '' : `journey ${fmt(j.journey, 2)} · absorption ${fmt(j.absorption, 2)}`; }
+  if (CTL.around) { CTL.around.classList.toggle('on', !!s.around); CTL.around.textContent = s.around ? 'Light and orchestra: on' : 'Light and orchestra: off'; }
   if (CTL.mirror) { CTL.mirror.classList.toggle('on', s.mirror !== false); CTL.mirror.textContent = s.mirror !== false ? 'Follow the sound: on' : 'Follow the sound: off'; }
   if (CTL.mirrorGain && Number.isFinite(s.mirrorGain) && document.activeElement !== CTL.mirrorGain._inp) { CTL.mirrorGain._inp.value = s.mirrorGain; CTL.mirrorGain._out.textContent = fmt(s.mirrorGain, 2); }
   if (CTL.prop) { CTL.prop.classList.toggle('on', !!s.proposals); CTL.prop.textContent = s.proposals ? 'Proposal materials: on' : 'Proposal materials: off'; }
@@ -427,6 +428,7 @@ function buildRail(schema) {
   CTL.prop = tag(h('button', { title: 'Show the proposed elements and planets (lab preview) instead of the current ones', on: { click: () => dash.cmd({ k: 'proposals', v: !(S && S.proposals) }) } }, 'Proposal materials: off'), 'proposals-rail');
   CTL.mirrorGain = slider('How strongly it follows', .5, 3, .05, 1.8, (v) => dash.cmd({ k: 'mirrorGain', v })); tag(CTL.mirrorGain._inp, 'mirror-gain');
   CTL.mirror = tag(h('button', { class: 'on', title: 'The fast body layer (being/mirror.mjs): hits, loudness and the beat move the body at once, in a style the song sets. Off: the movement as before, for comparison', on: { click: () => dash.cmd({ k: 'mirror', v: !(S && S.mirror !== false) }) } }, 'Follow the sound: on'), 'mirror');
+  CTL.around = tag(h('button', { title: 'Light round the body (being/page/around.mjs): the sound leaving it as rays, distance is time, twelve notes and the spectrum between them; and every effect softly playing at once', on: { click: () => dash.cmd({ k: 'around', v: !(S && S.around) }) } }, 'Light and orchestra: off'), 'around');
   // edge experiments: each switch takes one candidate for the see-through outline away
   CTL.fx = {}; const fxRow = h('div', { style: 'display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:6px' }, h('span', { class: 'sub2' }, 'Outline:'));
   for (const [k, label, tip] of [['aura', 'aura echo', 'the feedback trail: each frame echoed slightly larger behind the body'], ['rim', 'edge sheen', 'fresnel: the bright reflective rim at grazing angles'], ['halo', 'halo', 'the core light glowing round the silhouette'], ['thin', 'thin-metal light', 'light bleeding through where the shell is thin']]) {
@@ -462,7 +464,7 @@ function buildRail(schema) {
   CTL.jInfo = h('span', { class: 'sub2' });
   CTL.imm = tag(h('button', { title: 'ON alone on a black screen, its light free to spread across it (Escape leaves)', on: { click: async () => { const on = await dash.app('immersive', !(CTL.imm.classList.contains('on'))); CTL.imm.classList.toggle('on', !!on); } } }, 'Full screen (black)'), 'immersive');
   const jRow = h('div', { style: 'display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:6px' }, CTL.jMode, CTL.jPal, CTL.jRamp, CTL.jInfo, CTL.imm);
-  $('#look').append(CTL.mem, CTL.nuc, CTL.cyto, CTL.stainAmt, CTL.light, CTL.metal, CTL.mat, CTL.mirror, CTL.mirrorGain, CTL.prop, fxRow, CTL.pix, CTL.lev, CTL.dith, gRow, CTL.gAmt, rRow, CTL.rT, CTL.rE, jRow, CTL.jJ, CTL.jT);
+  $('#look').append(CTL.mem, CTL.nuc, CTL.cyto, CTL.stainAmt, CTL.light, CTL.metal, CTL.mat, CTL.mirror, CTL.mirrorGain, CTL.around, CTL.prop, fxRow, CTL.pix, CTL.lev, CTL.dith, gRow, CTL.gAmt, rRow, CTL.rT, CTL.rE, jRow, CTL.jJ, CTL.jT);
   DEXT.look?.();
   // skin: family mix override, maturity
   CTL.famAuto = tag(h('button', { class: 'on', on: { click: () => dash.cmd({ k: 'family', v: null }) } }, 'auto'), 'family-auto');

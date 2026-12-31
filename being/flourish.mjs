@@ -23,7 +23,7 @@ export function createGlints(rand = Math.random) {
     get glisten() { return glisten; },
     /**
      * ask for a flourish; it may be refused (too soon). kind: 'glint' | 'star' | 'glisten'
-     * @param {number} now seconds; @param {() => [number, number]} where a point on the body in window coordinates
+     * @param {number} now seconds; @param {() => [number, number]} where a front-facing direction on the unit sphere (x, y)
      * @param {boolean} force skip the rarity limits (the showcase)
      * @returns {boolean} granted
      */

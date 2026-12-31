@@ -176,7 +176,16 @@ function createWindow() {
   }
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (e) => e.preventDefault());   // nothing in the page may replace it
-  win.on('closed', () => { stopApp(); win = null; });
+  // A blocked renderer may never acknowledge close. Only arm the
+  // watchdog for an explicit close, never for slow startup or recreation.
+  const owner = win;
+  let closeTimer;
+  owner.on('close', () => {
+    closeTimer ??= setTimeout(() => {
+      if (owner === win && !owner.isDestroyed()) owner.destroy();
+    }, 3000);
+  });
+  owner.on('closed', () => { clearTimeout(closeTimer); stopApp(); win = null; });
   if (process.env.ENTITY_DEVTOOLS) win.webContents.openDevTools({ mode: 'detach' });
   if (process.env.ENTITY_LOG) win.webContents.on('console-message', (e) => console.log('[page]', e.level, e.message, e.sourceId ? path.basename(e.sourceId) + ':' + e.lineNumber : ''));
   win.webContents.on('render-process-gone', (e, d) => console.error('[renderer gone]', d.reason));
@@ -535,6 +544,9 @@ app.on('second-instance', (_e, argv, _cwd, data) => {
 });
 // a way to the menu without right-clicking the pet (it is click-through, and a mouse is not for everyone): Ctrl+Alt+O opens it at the pointer
 const MENU_KEY = 'CommandOrControl+Alt+O';
+// The tray and global shortcut live in the main process even while
+// the GPU thread is busy. Allow normal persistence, then bound the wait.
+app.once('before-quit', () => setTimeout(() => app.exit(0), 4500).unref());
 app.on('will-quit', () => globalShortcut.unregisterAll());
 if (refresh) app.whenReady().then(() => { for (const ev of ['display-added', 'display-removed', 'display-metrics-changed']) screen.on(ev, () => { refresh.forget(); send('quality', quality()); }); });
 app.whenReady().then(() => { createWindow(); if (PAGE === 'being') { if (!SHOWCASE) { createTray(); EXTM?.ready?.(); try { globalShortcut.register(MENU_KEY, () => Menu.buildFromTemplate(menuTemplate()).popup()); } catch {} } if (PAGE === 'being') startCosmos(); } if (process.argv.includes('--dashboard')) openDashboard(); if (process.argv.includes('--sky')) openSky(); });

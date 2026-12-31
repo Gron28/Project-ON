@@ -106,7 +106,7 @@ void main(){
   }
   float d = U - uMu;
   float gBump = 2.0 * exp(-0.5 * d * d / (uSigma * uSigma)) - 1.0;
-  float gSig = tanh(d / uSigma);
+  float gSig = tanh(clamp(d / uSigma, -9., 9.));   // (some drivers overflow to a value that is not a number)
   float g = mix(gBump, gSig, uGT);
   float a = s.r;
   float an = a + uDt * (g - uInh * s.b);

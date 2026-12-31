@@ -33,6 +33,17 @@ test('temperaments: each kind of music is led by its material, pitch classes exc
   assert.ok(affC[GEM_ID[4]] > 0 && affC[GEM_ID[5]] > 0, 'kin strong together light their gems');
 });
 
+test('all twelve sector stones can lead from music alone without sky modes or forced slots', () => {
+  for (let pc = 0; pc < 12; pc++) {
+    const pitch = new Float32Array(12).fill(.13);
+    pitch[pc] = .9;
+    const aff = affinities({ pitch, arousal: .52, valence: .2, groove: .46 }, {});
+    const mix = createMaterials(() => .5);
+    for (let i = 0; i < 160; i++) mix.step(.1, aff);
+    assert.equal(mix.lead, SECTOR_ID[pc]);
+  }
+});
+
 test('mixing: several coexist, weights sum to one, at most four are shown, a forced one is alone', () => {
   const M = run({ arousal: .15, valence: .4, pulseHz: 1.1 }, { brightness: .3, tonality: .8, harmony: .7, density: .3, vocal: .7 });
   const { ids, w } = M.uniforms();

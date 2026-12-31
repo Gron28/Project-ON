@@ -11,6 +11,32 @@ function run(Q, ms, ft, cpu = 3, clock) {
 }
 const start = () => ({ now: 0, t: LADDER.warmS + 1 });
 
+test('repeated GPU misses amid good frames ease one rung per window and recover', () => {
+  const Q = createGovernor(), c = start();
+  Q.hz = 60; Q.gpu = 15;
+  const burst = (cpu, catchUp = false) => {
+    for (let i = 0; i < 11; i++) {
+      run(Q, 1, 33.4, cpu, c);
+      if (catchUp) run(Q, 1, 2, 1, c);
+      for (let j = 0; j < 5; j++) {
+        run(Q, 1, 13.4, 3, c);
+        run(Q, 1, 20, 3, c);
+      }
+    }
+  };
+  burst(25); burst(25);
+  burst(3, true); burst(3, true);
+  assert.equal(Q.steps, 0);
+  run(Q, 2100, 16.7, 3, c);
+  burst(3); burst(3);
+  assert.equal(Q.bake, 3);
+  assert.equal(Q.k, .9);
+  burst(3); burst(3);
+  assert.equal(Q.steps, 2, 'intermittent misses alone cannot drain the ladder');
+  run(Q, 30000, 16.7, 3, c);
+  assert.equal(Q.k, 1); assert.equal(Q.bake, 2);
+});
+
 test('on a 60 Hz display, on-time frames never lower anything', () => {
   const Q = createGovernor(), c = start();
   run(Q, 60000, 16.7, 3, c);

@@ -25,6 +25,9 @@ const TUNE = [
     ['reorg', 'Reorganization rate', 'how often the form rearranges (0 keeps one form)', 0, 3, 1]
   ]],
   ['Body', [
+    ['songForm', 'Song form', 'how strongly the music shapes the creature, 0 keeps the original motion', 0, 1, 1],
+    ['orbit', 'Orbital form', '0 keeps the metal body, 1 allows sustained chords to open into light, 2 holds the orbital form', 0, 2, 1],
+    ['fibers', 'Orbital strands', 'fine strands when the body opens into light', 0, 2, 1],
     ['size', 'Size', '', .5, 1.6, 1],
     ['thick', 'Metal thickness', 'thin: more light breaks through', 0, 3, 1],
     ['visc', 'Viscosity', 'how much the metal blends and pools', .2, 3, 1],

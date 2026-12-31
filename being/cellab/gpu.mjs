@@ -59,6 +59,15 @@ export const CA_GLSL = /* glsl */`
     vec2 c = clamp( ( atan( caSt( f, d ) ) / CA_QP + 1. ) * .5 * uCaN, vec2( .5 ), vec2( uCaN - .5 ) );
     return textureLod( uCa, ( vec2( float( f % 3 ), float( f / 3 ) ) * uCaN + c ) / vec2( 3. * uCaN, 2. * uCaN ), 0. );
   }
+  // the same, melted together over a few cells: on polished metal the square cells themselves would show as a grid
+  vec4 caSoft( vec3 d ) {
+    vec3 a = abs( d ); int f = a.x >= a.y && a.x >= a.z ? ( d.x > 0. ? 0 : 1 ) : a.y >= a.z ? ( d.y > 0. ? 2 : 3 ) : ( d.z > 0. ? 4 : 5 );
+    vec2 c = ( atan( caSt( f, d ) ) / CA_QP + 1. ) * .5 * uCaN, o = vec2( float( f % 3 ), float( f / 3 ) ) * uCaN, s = 1. / vec2( 3. * uCaN, 2. * uCaN ), lo = vec2( .5 ), hi = vec2( uCaN - .5 ); vec4 r = vec4( 0. );
+    vec2 q = floor( c - .5 ), t = c - .5 - q, w0 = ( 1. - t ) * ( 1. - t ) * ( 1. - t ) / 6., w1 = ( 4. - 6. * t * t + 3. * t * t * t ) / 6., w3 = t * t * t / 6., w2 = 1. - w0 - w1 - w3;   // a cubic B-spline in four bilinear taps: no edge at any cell
+    vec2 g0 = w0 + w1, g1 = w2 + w3, p0 = q - .5 + w1 / g0, p1 = q + 1.5 + w3 / g1;
+    r += g0.x * g0.y * textureLod( uCa, ( o + clamp( vec2( p0.x, p0.y ), lo, hi ) ) * s, 0. ) + g1.x * g0.y * textureLod( uCa, ( o + clamp( vec2( p1.x, p0.y ), lo, hi ) ) * s, 0. );
+    return r + g0.x * g1.y * textureLod( uCa, ( o + clamp( vec2( p0.x, p1.y ), lo, hi ) ) * s, 0. ) + g1.x * g1.y * textureLod( uCa, ( o + clamp( vec2( p1.x, p1.y ), lo, hi ) ) * s, 0. );
+  }
 `;
 
 const NBR_FS = `#version 300 es

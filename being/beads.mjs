@@ -74,7 +74,9 @@ export function createBeads(THREE, renderer, { bodyFragment, U, W = 128, H = 128
   const drawMat = new THREE.ShaderMaterial({ uniforms, depthTest: true, depthWrite: false, transparent: true,
     // premultiplied lights add as they are (three's AdditiveBlending multiplies the colour by alpha but adds alpha whole: every
     // bead's glow was stored darker than it is opaque, a dark disc on a light desktop, a black one while alpha was 1)
-    blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneFactor,
+    // The brightest one wins at each point instead of adding up: balls hide one another, and thousands added together burned to flat
+    // white wherever they crowd (the outline, the front of the wave).
+    blending: THREE.CustomBlending, blendEquation: THREE.MaxEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneFactor,
     vertexShader: /* glsl */`
     uniform sampler2D uPos; uniform float uBW, uBN, uBA, uBKick, uBSize, uBTime, uBMelt, uBOrbit; uniform vec3 uBOrigin, uBAxis;
     uniform vec2 uRes; uniform vec2 uLook; uniform float uScale; uniform vec2 uShift; uniform float uZoom; uniform float uPxK;
@@ -164,15 +166,22 @@ export function createBeads(THREE, renderer, { bodyFragment, U, W = 128, H = 128
       float edge = smoothstep( 1., .55, sqrt( d2 ) );   // the glow is gone before the quad ends: no discs
       float core = exp( - d * d * 4.5 ),   // a wider bright core: the beads read as balls, not specks
             glow = exp( - d * 3.2 ) * .1 * edge, halo = exp( - d * 1.2 ) * .012 * edge;
-      float star = big * ( exp( - abs( vQ.x ) * 80. ) + exp( - abs( vQ.y ) * 80. ) ) * exp( - d * 1.1 ) * .35 * edge;
+      vec2 prism = rot( vSeed * 6.28 + uBTime * .22 ) * vQ;
+      float star = big * ( exp( - abs( prism.x ) * 80. ) + exp( - abs( prism.y ) * 80. ) ) * exp( - d * 1.1 ) * .25 * edge;
+      vec3 beadN = vec3( vQ * 3., sqrt( max( 0., 1. - d * d ) ) );
+      float gloss = pow( max( 0., dot( beadN, normalize( vec3( -.27, .38, 1. ) ) ) ), 18. );
+      float pearl = max( 0., dot( beadN, vec3( -.47, .64, .61 ) ) );
+      core = mix( core, ( .12 + .48 * pearl + .9 * gloss + .16 * ( 1. - beadN.z ) ) * ( 1. - smoothstep( .72, 1., d ) ), .68 );
+      face *= mix( .48, 1., smoothstep( -.15, .3, dot( vHome, -ww ) ) );
       // a long tail of brightness: most beads are faint embers, a few are stars (they add up where they crowd)
-      float lum = .3 + .9 * pow( fract( vSeed * 7.31 + .17 ), 4. ) + .7 * big;   // brighter embers: on a desktop they read as dim otherwise
-      float I = ( core * 1.5 + glow + halo + star ) * lum * tw * face * vLp * ( .55 + .45 * mo.r ) * .55 * vGain * 2.2;
+      float lum = .5 + .9 * pow( fract( vSeed * 7.31 + .17 ), 4. ) + .7 * big;   // brighter embers: on a desktop they read as dim otherwise
+      float I = ( core * 1.5 + glow + halo + star ) * lum * tw * face * vLp * ( .55 + .45 * mo.r ) * .55 * vGain * 4.8;   // (each is seen alone, so it carries its own light)
       I *= 1. + .8 * mo.b * step( .45, mo.b );   // nuclei shine
       I *= mix( 1., .3 + 1.6 * caB.a, min( uCaA, 1. ) );   // resting cells dim, live ones flare
       // the wave front burns brighter while it melts back into the liquid
       I *= 1. + vFront * ( .6 + 1.4 * uBMelt );
-      vec3 col = mix( hue, vec3( 1., .97, .92 ), core * .85 ) * I * ( .6 + .5 * uGlow ) * 1.2;
+      vec3 col = mix( hue, vec3( 1., .97, .92 ), core * .45 ) * I * ( .6 + .5 * uGlow ) * 1.2;
+      float top = max( col.r, max( col.g, col.b ) ) + 1e-4; col *= 1.15 * ( 1. - exp( - 1.25 * top ) ) / top;   // a soft shoulder that keeps the hue
       // premultiplied, alpha from brightness: the dark rim of each bead's glow quad stays
       // see-through on the transparent desktop window (alpha 1 drew every quad as a black disc with a dark outline)
       gl_FragColor = vec4( col, clamp( min( col.r, min( col.g, col.b ) ), 0., 1. ) );   // alpha its dimmest channel: a light only ever brightens what is behind it, in every channel (a tinted one greyed a pale desktop)

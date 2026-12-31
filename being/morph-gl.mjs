@@ -45,7 +45,7 @@ const BAKE_GLSL = /* glsl */`
     if ( c < .5 ) return sin( x * 1.7 );
     if ( c < 1.5 ) return exp( - x * x );
     if ( c < 2.5 ) return abs( fract( x * .5 ) - .5 ) * 4. - 1.;
-    if ( c < 3.5 ) return tanh( x );
+    if ( c < 3.5 ) return tanh( clamp( x, -9., 9. ) );   // already 1 there; some drivers (Intel Arc) return a value that is not a number for a large x, which the body drew as flat white
     return abs( x ) - .8;
   }
   float codeAt( int i ) { vec4 v = uCA[ i / 4 ]; int k = i - ( i / 4 ) * 4; return k == 0 ? v.x : k == 1 ? v.y : k == 2 ? v.z : v.w; }
@@ -72,9 +72,9 @@ const BAKE_GLSL = /* glsl */`
   // every structure answers (height, membranes, nuclei, organelles): the body stains each in its own dye
   vec4 cppnSkin( vec3 f, float ang ) {
     vec2 o = cppn( f, ang );
-    float h = 1. / ( 1. + exp( - uCrisp * .45 * o.x ) ), w = 1.5;
+    float h = 1. / ( 1. + exp( clamp( - uCrisp * .45 * o.x, -60., 60. ) ) ), w = 1.5;
     float line = 1. - smoothstep( w * .5, w * .5 + 1.1, texelDist( o.x ) ), fine = ( 1. - smoothstep( w * .4, w * .4 + 1., texelDist( o.y ) ) ) * smoothstep( .004, .02, length( vec2( dFdx( o.y ), dFdy( o.y ) ) ) );   // only where the second output really varies
-    float blot = smoothstep( .86, .98, 1. / ( 1. + exp( - uCrisp * .3 * o.y ) ) ) * h * h * ( 1. - line );
+    float blot = smoothstep( .86, .98, 1. / ( 1. + exp( clamp( - uCrisp * .3 * o.y, -60., 60. ) ) ) ) * h * h * ( 1. - line );
     return vec4( h, line, blot, fine * ( 1. - line ) * .85 );
   }
   // nested tissue: cells (nearest / second-nearest centre) with thin walls, grouped in compartments with thick walls and a rim;
@@ -353,7 +353,8 @@ const BAKE_GLSL = /* glsl */`
 `;
 
 export function createMorph(renderer, THREE, { size = 384, mipmaps = true, half = true, fade = 1.8 } = {}) {
-  const rt = new THREE.WebGLCubeRenderTarget(size, { type: half ? THREE.HalfFloatType : THREE.UnsignedByteType, format: THREE.RGBAFormat, generateMipmaps: false, minFilter: mipmaps ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false });
+  const cube = () => new THREE.WebGLCubeRenderTarget(size, { type: half ? THREE.HalfFloatType : THREE.UnsignedByteType, format: THREE.RGBAFormat, generateMipmaps: false, minFilter: mipmaps ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false });
+  let rt = cube(), back = null;   // the skin shown, and the one being drawn a few faces a frame (ensure(spread))
   const ATT = 768, attData = new Uint8Array(ATT * ATT * 4);   // 768: the filaments stay about a texel wide when wrapped around a pole
   const attTex = new THREE.DataTexture(attData, ATT, ATT, THREE.RGBAFormat); attTex.magFilter = attTex.minFilter = THREE.LinearFilter; attTex.needsUpdate = true;
   const U = {
@@ -385,8 +386,13 @@ export function createMorph(renderer, THREE, { size = 384, mipmaps = true, half 
         if ( uFace == 2 ) return normalize( vec3( c.x, 1., c.y ) ); if ( uFace == 3 ) return normalize( vec3( c.x, - 1., - c.y ) );
         if ( uFace == 4 ) return normalize( vec3( c.x, - c.y, 1. ) ); return normalize( vec3( - c.x, - c.y, - 1. ) ); }
       void main() { gl_FragColor = textureLod( uSrc, faceDir( vUv ), 0. ); }` })));
-  let baked = false, lastTime = null, stale = false;
+  let baked = false, lastTime = null, stale = false, job = null, seen = -1e9;
+  // a spread bake draws all its faces from one moment (its own copy of the uniforms), or the cube would show seams
+  const held = Object.fromEntries(Object.entries(U).map(([k, u]) => [k, { value: Array.isArray(u.value) ? u.value.map((v) => v.clone()) : u.value && u.value.isVector4 || u.value && u.value.isVector3 ? u.value.clone() : u.value }]));
+  const hold = () => { for (const k in U) { const a = held[k], v = U[k].value; if (Array.isArray(v)) for (let i = 0; i < v.length; i++) a.value[i].copy(v[i]); else if (v && (v.isVector4 || v.isVector3)) a.value.copy(v); else a.value = v; } };
+  let heldScene = null;
   function freeze() {   // copy what is showing now; the next bakes dissolve from it
+    if (job) { job = null; stale = true; }
     if (!baked && !stale) return;
     if (stale) render();  // a deferred bake not drawn yet: bring it up to date first, so the dissolve starts from what would have shown
     const prev = renderer.getRenderTarget();
@@ -456,20 +462,44 @@ export function createMorph(renderer, THREE, { size = 384, mipmaps = true, half 
     if (defer) { stale = true; state.deferred++; return; }
     render();
   }
-  /** draw a deferred bake now, if one is waiting (call before anything samples the texture) */
-  function ensure() { if (stale) render(); }
-  function render() {
+  /**
+   * draw a deferred bake, if one is waiting (call before anything samples the texture, then read `texture` again). spread: over
+   * how many frames its six faces are drawn, so a bake does not make every second or third frame late; the skin shown until then
+   * is the last whole one. A skin that was not sampled for a while is drawn whole at once.
+   */
+  function ensure(spread = 1) {
+    const now = performance.now(), lapsed = now - seen > 250; seen = now;
+    if (!(spread > 1) || !baked || lapsed) { if (job) { job = null; stale = true; } if (stale) render(); return; }
+    if (!job && stale) { hold(); job = { f: 0 }; stale = false; }
+    if (!job) return;
+    back ??= cube();
+    if (!heldScene) { const m = new THREE.ShaderMaterial({ uniforms: held, depthTest: false, depthWrite: false, vertexShader: mat.vertexShader, fragmentShader: mat.fragmentShader });   // the same source: three reuses the linked program
+      heldScene = new THREE.Scene(); heldScene.add(new THREE.Mesh(scene.children[0].geometry, m)); }
+    const end = Math.min(6, job.f + Math.ceil(6 / spread)); faces(back, heldScene, held, job.f, end); job.f = end;
+    if (end === 6) { mips(back); const t = rt; rt = back; back = t; CU.uSrc.value = rt.texture; job = null; state.bakes++; }
+  }
+  function faces(target, sc, u, from, to) {
     const prev = renderer.getRenderTarget(), prevAuto = renderer.autoClear;
     renderer.autoClear = false;
-    for (let f = 0; f < 6; f++) { U.uFace.value = f; renderer.setRenderTarget(rt, f); renderer.render(scene, cam); }
+    for (let f = from; f < to; f++) { u.uFace.value = f; renderer.setRenderTarget(target, f); renderer.render(sc, cam); }
     renderer.setRenderTarget(prev); renderer.autoClear = prevAuto;
-    if (mipmaps) {   // one mip chain for the six faces (three.js would rebuild it after every face)
-      const gl = renderer.getContext(), tex = renderer.properties.get(rt.texture).__webglTexture;
-      if (tex) { renderer.state.bindTexture(gl.TEXTURE_CUBE_MAP, tex); gl.generateMipmap(gl.TEXTURE_CUBE_MAP); renderer.state.unbindTexture(); }
-    }
+  }
+  function mips(target) {   // one mip chain for the six faces (three.js would rebuild it after every face)
+    if (!mipmaps) return;
+    const gl = renderer.getContext(), tex = renderer.properties.get(target.texture).__webglTexture;
+    if (tex) { renderer.state.bindTexture(gl.TEXTURE_CUBE_MAP, tex); gl.generateMipmap(gl.TEXTURE_CUBE_MAP); renderer.state.unbindTexture(); }
+  }
+  function render() {
+    faces(rt, scene, U, 0, 6); mips(rt);
     baked = true; stale = false; state.bakes++;
   }
   /** the elements the song lived through (11 weights 0..1: fire water air earth saturn jupiter mars sun venus mercury moon) */
   function setImprint(w) { const v = (i) => (Number.isFinite(w && w[i]) ? Math.max(0, Math.min(1, w[i])) : 0); U.uImpA.value.set(v(0), v(1), v(2), v(3)); U.uImpB.value.set(v(4), v(5), v(6), v(7)); U.uImpC.value.set(v(8), v(9), v(10), 0); }
-  return { texture: rt.texture, setGenome, bake, ensure, freeze, setImprint, state, uniforms: U, size };
+  /** lab: what the skin holds, face by face: values that are not numbers, and the range of the rest */
+  function read() { if (!state.bakes) return [];   // nothing drawn yet
+    const px = half ? new Uint16Array(size * size * 4) : new Uint8Array(size * size * 4), num = half ? THREE.DataUtils.fromHalfFloat : (x) => x / 255, out = [];
+    for (let f = 0; f < 6; f++) { renderer.readRenderTargetPixels(rt, 0, 0, size, size, px, f); let bad = 0, lo = Infinity, hi = -Infinity; for (let i = 0; i < px.length; i++) { const v = num(px[i]); if (!Number.isFinite(v)) bad++; else { if (v < lo) lo = v; if (v > hi) hi = v; } } out.push({ bad, lo: +lo.toFixed(2), hi: +hi.toFixed(2) }); }
+    return out;
+  }
+  return { read, get texture() { return rt.texture; }, setGenome, bake, ensure, freeze, setImprint, state, uniforms: U, size };
 }

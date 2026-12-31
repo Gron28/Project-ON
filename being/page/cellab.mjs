@@ -82,7 +82,7 @@ export function createCellab(ctx) {
     if (MEM.meta && MEM.key !== CA.key) { CA.key = MEM.key; D.song(MEM.meta.cellab, keyHash(MEM.key), char); CA.sec = -1; }
     if (MEM.meta && MEM.song && !MEM.meta.cellab && MEM.song.experience > 20) MEM.meta.cellab = D.remember();
     CA.t += dt;
-    D.feel(dt, arousal, char, U.uCaA.value > 0.05 || CA.v > 0.05, mats());
+    D.feel(dt, arousal, char, Math.max(U.uCaA.value, CA.seen || 0) > 0.05 || CA.v > 0.05, mats());
     const sec = an.state.structure ? an.state.structure.section | 0 : 0;
     if (CA.sec >= 0 && sec !== CA.sec) D.section();
     CA.sec = sec;
@@ -192,7 +192,7 @@ export function createCellab(ctx) {
   function render(dt) {
     const surfOn = CA.on.surface && (U.uCaA.value > 0.002 || CA.acc2 >= 1 || CA.pre2 > 0);
     const volOn = CA.on.inside && CA.perfOK && U.uCvA.value > 0.002;
-    if (!volOn) CA.volIdle += dt;
+    if (!volOn) { CA.volIdle += dt; U.uCv.value = null; }   // not drawn: nothing to see, not its last picture
     if ((!surfOn && !volOn) || gl.isContextLost()) return;
     const keepF = (base) => Math.pow(base, dt * 60);
     if (surfOn) gpuTime('cellab', () => {
@@ -223,7 +223,7 @@ export function createCellab(ctx) {
       CA.volMat.uniforms.uVol.value.sourceTexture = vol.texture;
       const w = Math.max(1, U.uRes.value.x >> 1), h = Math.max(1, U.uRes.value.y >> 1);
       if (CA.cvRT.width !== w || CA.cvRT.height !== h) CA.cvRT.setSize(w, h);
-      renderer.setRenderTarget(CA.cvRT); renderer.render(CA.volScene, CA.volCam); renderer.setRenderTarget(null);
+      renderer.setRenderTarget(CA.cvRT); renderer.render(CA.volScene, CA.volCam); renderer.setRenderTarget(null); U.uCv.value = CA.cvRT.texture;
     });
   }
 
